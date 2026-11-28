@@ -62,7 +62,10 @@ class MigrationCompatibilityTest {
                     Map.entry("IF EXISTS가 붙은 테이블 삭제", "DROP TABLE IF EXISTS a;"),
                     Map.entry("한 줄 주석 뒤의 문장", "-- 컬럼 정리\nALTER TABLE a DROP COLUMN b;"),
                     Map.entry("# 주석 뒤의 문장", "# 테이블 정리\nDROP TABLE a;"),
-                    Map.entry("블록 주석 뒤의 문장", "/* 테이블 정리 */ DROP TABLE a;"));
+                    Map.entry("블록 주석 뒤의 문장", "/* 테이블 정리 */ DROP TABLE a;"),
+                    Map.entry("키워드 이름의 컬럼 삭제", "ALTER TABLE a DROP `key`;"),
+                    Map.entry("키워드 이름의 컬럼 삭제(COLUMN 있음)", "ALTER TABLE a DROP COLUMN `index`;"),
+                    Map.entry("키워드 이름의 NOT NULL 컬럼 추가", "ALTER TABLE a ADD `key` INT NOT NULL;"));
 
     // 이 문장들은 하나도 걸리면 안 된다
     private static final Map<String, String> COMPATIBLE =
@@ -86,6 +89,8 @@ class MigrationCompatibilityTest {
                     Map.entry(
                             "인덱스 삭제와 이름 변경",
                             "ALTER TABLE a DROP INDEX idx_b, RENAME INDEX x TO y;"),
+                    Map.entry("백틱으로 감싼 이름의 인덱스 삭제", "ALTER TABLE a DROP KEY `idx`;"),
+                    Map.entry("KEY로 인덱스 삭제", "ALTER TABLE a DROP KEY idx;"),
                     Map.entry("데이터 수정", "UPDATE a SET b = 1 WHERE c = 2;"),
                     Map.entry(
                             "작은따옴표 문자열 안의 문장 구분",
@@ -176,11 +181,17 @@ class MigrationCompatibilityTest {
         String withReason = "-- compat-ok: v12까지 b를 쓰지 않는 것을 확인함\n" + drop;
         String noReason = "-- compat-ok:\n" + drop;
         String wrongPlace = drop + "\n-- compat-ok 아님: 사유";
+        // 표시는 한 줄을 다 차지하는 주석이어야 한다. 문장 뒤에 붙인 것은 어느 문장에 대한 예외인지 모호하다.
+        String trailing = drop + " -- compat-ok: 사유";
+        // 문자열 안의 문구는 주석이 아니라 데이터다. 이것을 예외로 인정하면 뒤의 파괴적 문장까지 검사하지 않는다.
+        String inString = "SET @note = '\n-- compat-ok: 참고 문구\n';\n" + drop;
 
         // when / then
         assertThat(MigrationLint.violations(withReason)).isEmpty();
         assertThat(MigrationLint.violations(noReason)).isNotEmpty();
         assertThat(MigrationLint.violations(wrongPlace)).isNotEmpty();
+        assertThat(MigrationLint.violations(inString)).isNotEmpty();
+        assertThat(MigrationLint.violations(trailing)).isNotEmpty();
     }
 
     private static List<String> violationsIn(Path file) throws IOException {

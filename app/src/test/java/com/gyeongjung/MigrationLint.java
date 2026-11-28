@@ -17,9 +17,10 @@ final class MigrationLint {
             Pattern.compile(
                     "'(?:[^'\\\\]|\\\\.|'')*'|\"(?:[^\"\\\\]|\\\\.)*\"|/\\*.*?\\*/|--[^\\n]*|#[^\\n]*",
                     Pattern.DOTALL);
-    // 사유가 같은 줄에 있어야 한다. 사유 앞의 공백이 줄바꿈을 건너뛰면 사유 없는 표시를 인정하게 된다.
-    private static final Pattern EXCEPTION =
-            Pattern.compile("^[ \\t]*--[ \\t]*compat-ok:[ \\t]*\\S", Pattern.MULTILINE);
+    // 주석 토큰 하나(한 줄)를 검사한다. 사유가 같은 줄에 있어야 한다. 사유 앞의 공백이 줄바꿈을 건너뛰면 사유 없는 표시를 인정하게 된다.
+    private static final Pattern EXCEPTION = Pattern.compile("^--[ \\t]*compat-ok:[ \\t]*\\S");
+    // 백틱 식별자는 이름을 보존한 채 키워드와 구분한다. `key`나 `index`라는 이름이 인덱스 절로 오해되지 않게 한다.
+    private static final Pattern QUOTED_IDENTIFIER = Pattern.compile("`([^`]*)`");
 
     private static final Pattern DROP_TABLE =
             Pattern.compile("^DROP\\s+(?:TABLE|DATABASE|SCHEMA)\\b", IGNORE_CASE);
@@ -49,7 +50,7 @@ final class MigrationLint {
 
     // 문장마다 "이유: 문장" 형태로 돌려준다. 사유가 적힌 예외 표시가 있으면 파일 전체를 인정한다.
     static List<String> violations(String sql) {
-        if (EXCEPTION.matcher(sql).find()) {
+        if (hasException(sql)) {
             return List.of();
         }
         List<String> found = new ArrayList<>();
@@ -63,11 +64,31 @@ final class MigrationLint {
         return reasons(statement).stream().map(reason -> reason + ": " + statement).toList();
     }
 
+    // 문자열 안의 표시는 데이터라서 인정하지 않는다. 문자열과 주석을 같은 순서로 훑어서 실제 주석 토큰만 본다.
+    private static boolean hasException(String sql) {
+        Matcher token = STRING_OR_COMMENT.matcher(sql);
+        while (token.find()) {
+            if (token.group().startsWith("--")
+                    && startsOwnLine(sql, token.start())
+                    && EXCEPTION.matcher(token.group()).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean startsOwnLine(String sql, int start) {
+        return sql.substring(sql.lastIndexOf('\n', start - 1) + 1, start).isBlank();
+    }
+
     private static String withoutStringsAndComments(String sql) {
-        return STRING_OR_COMMENT
-                .matcher(sql)
-                .replaceAll(match -> isString(match.group()) ? "''" : " ")
-                .replace("`", "");
+        String bare =
+                STRING_OR_COMMENT
+                        .matcher(sql)
+                        .replaceAll(match -> isString(match.group()) ? "''" : " ");
+        return QUOTED_IDENTIFIER
+                .matcher(bare)
+                .replaceAll(match -> "_q_" + match.group(1).replaceAll("\\W", "_"));
     }
 
     private static boolean isString(String token) {

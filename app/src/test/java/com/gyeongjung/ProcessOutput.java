@@ -17,16 +17,31 @@ record ProcessOutput(boolean finished, int exitCode, String output) {
         try {
             builder.redirectOutput(file.toFile());
             Process process = builder.start();
-            boolean finished = process.waitFor(limitSeconds, TimeUnit.SECONDS);
-            if (!finished) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly();
-                process.waitFor(5, TimeUnit.SECONDS);
-            }
+            boolean finished = waitOrTerminate(process, limitSeconds);
             String output = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
             return new ProcessOutput(finished, finished ? process.exitValue() : -1, output);
         } finally {
             Files.deleteIfExists(file);
         }
+    }
+
+    // 시간 초과와 인터럽트(시험 중단) 모두 실행 중인 스크립트와 자손을 남기지 않는다.
+    private static boolean waitOrTerminate(Process process, long limitSeconds)
+            throws InterruptedException {
+        boolean finished = false;
+        try {
+            finished = process.waitFor(limitSeconds, TimeUnit.SECONDS);
+            return finished;
+        } finally {
+            if (!finished) {
+                terminate(process);
+            }
+        }
+    }
+
+    private static void terminate(Process process) throws InterruptedException {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
+        process.waitFor(5, TimeUnit.SECONDS);
     }
 }
