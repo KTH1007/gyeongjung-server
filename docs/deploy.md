@@ -71,8 +71,14 @@ git clone https://github.com/KTH1007/gyeongjung-server.git /opt/gyeongjung
 
 ### 2. Docker Compose v2
 서버에 `docker compose`(v2)가 없다. Docker 데몬은 건드리지 않고 **배포 사용자의 홈에만** 설치한다. 2.24 이상이 필요하다(`docker-compose.prod.yml`의 `!reset`).
-- Docker Compose 릴리스 페이지에서 ARM64용 바이너리와 체크섬 파일을 받아 **체크섬을 대조한 뒤** `~gyeongjung-deploy/.docker/cli-plugins/docker-compose`에 실행 권한(755)으로 둔다.
-- 확인: `sudo -u gyeongjung-deploy docker compose version`
+- **서버에 `docker-compose`(v2 단독 실행 파일, 2.24 이상)가 이미 있으면 그것을 복사한다.** 다운로드와 체크섬 대조가 필요 없고 원본은 건드리지 않는다.
+  ```
+  sudo install -d -m 755 -o gyeongjung-deploy -g gyeongjung-deploy ~gyeongjung-deploy/.docker ~gyeongjung-deploy/.docker/cli-plugins
+  sudo install -m 755 -o gyeongjung-deploy -g gyeongjung-deploy "$(command -v docker-compose)" ~gyeongjung-deploy/.docker/cli-plugins/docker-compose
+  sudo sha256sum "$(command -v docker-compose)" ~gyeongjung-deploy/.docker/cli-plugins/docker-compose   # 두 값이 같아야 한다
+  ```
+- 없으면 Docker Compose 릴리스 페이지에서 ARM64용 바이너리와 체크섬 파일을 받아 **체크섬을 대조한 뒤** 같은 위치에 실행 권한(755)으로 둔다.
+- 확인: `sudo -u gyeongjung-deploy docker compose version`과 `sudo -u gyeongjung-deploy docker info`(데몬 접근). 2.24.0이 최소 버전이라, 저장소를 받은 뒤 `preflight`의 compose 설정 점검이 통과하는지도 본다.
 
 ### 3. 서버 `.env` (사용자가 직접 작성, 권한 600, 소유자는 배포 사용자)
 ```
@@ -163,7 +169,7 @@ ssh -i ./gyeongjung-deploy gyeongjung-deploy@<호스트>               # 셸도 
 | 배포 중 확인이 실패했다 | **자동**으로 이전 이미지로 돌아간다(종료 코드 20). 할 일은 원인 조사뿐이다 |
 | 배포는 성공했는데 나중에 문제를 발견했다 | deploy 워크플로를 `tag`에 **이전 커밋 해시**를 넣어 실행한다. 빌드를 건너뛰고 그 이미지로 같은 배포를 한다 |
 | 사전 점검이 막는데 롤백이 급하다 | 위와 같이 하고 `skip_preflight`를 켠다 |
-| GitHub를 쓸 수 없다 | 서버에서 관리 계정으로 **배포 사용자의 권한으로** `sudo -H -u gyeongjung-deploy env IMAGE_REGISTRY=ghcr.io/<소유자> /opt/gyeongjung/ops/deploy.sh <이전 태그>`을 실행한다(Compose와 `.env`가 배포 사용자 몫이라 관리 계정으로 바로 돌리면 읽지 못한다). 이 경로는 락을 거치지 않으므로 다른 배포가 돌고 있지 않은지 `deploy.log`로 먼저 본다 |
+| GitHub를 쓸 수 없다 | 서버에서 관리 계정으로 **강제 명령 스크립트를 직접** 부른다: `sudo -H -u gyeongjung-deploy env SSH_ORIGINAL_COMMAND='deploy <이전 태그>' /opt/gyeongjung/ops/ssh-deploy.sh ghcr.io/<소유자>`. sshd가 하는 일(`SSH_ORIGINAL_COMMAND` 설정)을 흉내 내는 것이라 워크플로 배포와 **같은 락**을 잡고(다른 배포가 돌고 있으면 11로 거절), 같은 감사 로그(`deploy.log`)에 남고, 환경도 같게 걸러진다. Compose와 `.env`가 배포 사용자 몫이라 그 사용자로 실행한다. `deploy.sh`를 락 없이 직접 부르지 않는다 |
 | DB 스키마가 이전 버전과 호환되지 않는다 | 이미지만 되돌려서는 안 된다. `docs/runbook.md`의 복구 절차로 배포 직전 백업을 복원하고 이전 이미지로 시작한다 |
 
 이전 태그는 서버의 `docker image ls --filter label=project=gyeongjung`에 남아 있는 것(현재와 직전)이거나 GitHub의 이전 deploy 실행 기록에서 찾는다.
@@ -195,6 +201,8 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 
 ## 첫 배포 점검표
 첫 배포(PR을 main에 합친 뒤)에서 확인하고 결과를 #14 이슈에 적는다.
+
+**첫 워크플로 실행은 `preflight`에서 막히는 것이 정상이다.** ghcr 패키지가 처음에는 비공개로 만들어져서 서버가 이미지를 확인하지 못하고 종료 코드 12로 끝난다. 두 패키지를 공개로 바꾼 뒤, 같은 커밋 해시를 `tag`에 넣고 워크플로를 다시 실행한다(빌드는 건너뛰고 배포만 한다).
 1. `preflight`의 모든 항목이 OK다.
 2. 배포 5분 안에 worker `/actuator/health`가 UP이고 Prometheus 타깃이 up이다.
 3. 엄격한 스모크가 통과한다. 자동 배포의 스모크는 기본 항목만 보므로 서버에서 한 번 직접 돌린다: `EXPECTED_ALERT_RULES=7 EXPECTED_PROFILE=prod ./ops/smoke.sh`
