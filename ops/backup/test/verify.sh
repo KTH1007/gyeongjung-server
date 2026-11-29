@@ -64,6 +64,20 @@ ts=$(metric_ts)
 now=$(box date +%s | tr -d '\r')
 if [ -n "$ts" ] && [ $((now - ts)) -ge 0 ] && [ $((now - ts)) -lt 120 ]; then pass "마지막 성공 시각 지표가 방금 시각으로 갱신됐다"; else fail "지표가 없거나 오래됐다 (ts=${ts}, now=${now})"; fi
 
+echo "[2b] 테이블이 없는 DB는 빈 백업을 만들지 않고 건너뛴다"
+# 앱 계정은 다른 DB를 만들 수 없어서, 스키마가 없는 DB와 같은 덤프를 내는 가짜 mysqldump로 시험한다
+box sh -c 'mkdir -p /tmp/fake && printf "#!/bin/sh\necho \"-- MySQL dump\"\necho \"-- Dump completed on 2026-01-01 00:00:00\"\n" > /tmp/fake/mysqldump && chmod +x /tmp/fake/mysqldump'
+files_before=$(box sh -c 'ls /backups/gyeongjung-*.sql.gz | wc -l' | tr -d '[:space:]')
+ts_before=$(metric_ts)
+# 지표는 초 단위라 직전 백업과 같은 초에 끝나면 갱신돼도 값이 같아 보인다
+sleep 1
+hooks_before=$(hooks)
+out=$($DC exec -T -e PATH="/tmp/fake:$(box sh -c 'echo $PATH' | tr -d '\r')" backup /ops/backup/backup.sh 2>&1); code=$?
+files_after=$(box sh -c 'ls /backups/gyeongjung-*.sql.gz | wc -l' | tr -d '[:space:]')
+box rm -rf /tmp/fake
+if [ "$code" -eq 0 ] && echo "$out" | grep -q "테이블이 없" && [ "$files_after" = "$files_before" ]; then pass "테이블이 없으면 로그만 남기고 0으로 끝나며 파일을 만들지 않는다"; else fail "테이블 없는 DB의 백업이 파일을 만들었거나 실패했다 (종료 ${code}, 파일 ${files_before} -> ${files_after}): $(echo "$out" | tail -2)"; fi
+if [ "$(metric_ts)" = "$ts_before" ] && [ "$(hooks)" = "$hooks_before" ]; then pass "건너뛴 백업은 성공 시각 지표도 알림도 바꾸지 않는다 (아무것도 없는 상태가 성공으로 보이지 않는다)"; else fail "건너뛴 백업이 지표를 갱신했거나 알림을 보냈다"; fi
+
 echo "[3] 복구 리허설 (백업 시점의 행 수로 복원되는지)"
 $DC cp "backup:${file}" "$TMP/dump.sql.gz" >/dev/null 2>&1
 out=$(./ops/backup/restore-drill.sh "$TMP/dump.sql.gz" 2>&1); code=$?

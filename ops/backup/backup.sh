@@ -52,6 +52,12 @@ codes=("${PIPESTATUS[@]}")
 gzip -t "$partial" || fail "gzip 파일이 깨졌다"
 # mysqldump는 끝까지 쓴 덤프의 마지막 줄에 이 표시를 남긴다. 없으면 중간에 끊긴 것이다.
 [ "$(gunzip -c "$partial" | tail -n 1 | grep -c 'Dump completed')" -eq 1 ] || fail "덤프가 끝까지 쓰이지 않았다"
+# 앱이 스키마를 만들기 전에 도는 백업(첫 배포 직후 등)은 복원할 것이 없는 빈 파일이 된다. 실패로 처리하면 DB는 있고 스키마가 없는 상태에서
+# 배포 직전 백업이 실패해 고치는 배포까지 막히므로 건너뛴다. 계속 건너뛰면 성공 시각 지표가 갱신되지 않아 백업 누락 알림이 울린다.
+if [ "$(gunzip -c "$partial" | grep -c '^CREATE TABLE ')" -eq 0 ]; then
+    log "백업할 테이블이 없어 건너뜀 (앱이 스키마를 만들기 전일 수 있다): ${name}"
+    exit 0
+fi
 mv "$partial" "$final" || fail "백업 파일을 옮기지 못했다"
 size=$(stat -c %s "$final")
 log "백업 완료: ${name} (${size} bytes)"
