@@ -2,7 +2,7 @@
 # 서버에서 배포 전에 돌리는 읽기 전용 사전 점검. 아무것도 바꾸지 않고, 하나가 실패해도 끝까지 점검해서 모두 보여준다.
 # 사용법: IMAGE_REGISTRY=ghcr.io/<소유자> ops/preflight.sh [태그]
 # 환경변수: PREFLIGHT_PORTS(기본 "8088 9091 3000"), MIN_FREE_DISK_GB(기본 8), MIN_FREE_MEMORY_MB(기본 4096),
-#           NEIGHBOR_HEALTH_URL(같은 서버의 다른 서비스 건강 확인 주소), ENV_FILE(기본 .env), MEMINFO_FILE(기본 /proc/meminfo)
+#           NEIGHBOR_HEALTH_URL(같은 서버의 다른 서비스 건강 확인 주소, 없으면 ENV_FILE에서 읽는다), ENV_FILE(기본 .env), MEMINFO_FILE(기본 /proc/meminfo)
 # 종료 코드: 0 모두 통과, 1 하나라도 실패, 2 입력 오류
 set -uo pipefail
 
@@ -150,11 +150,16 @@ else
     if [ -z "$missing" ]; then ok "이미지 태그 ($tag)"; else fail "이미지 태그" "레지스트리에서 찾지 못했다:$missing"; fi
 fi
 
-# 11. 이웃 서비스. 같은 서버의 다른 서비스가 정상일 때만 배포한다. 이름을 저장소에 적지 않으려고 주소를 환경변수로 받는다.
-if [ -z "${NEIGHBOR_HEALTH_URL:-}" ]; then
-    skip "이웃 서비스" "NEIGHBOR_HEALTH_URL을 주지 않았다"
+# 11. 이웃 서비스. 같은 서버의 다른 서비스가 정상일 때만 배포한다. 이름을 저장소에 적지 않으려고 주소를 저장소 밖에서 받는다.
+# 서버의 강제 명령은 환경변수를 비우고(env -i) 실행하므로, 환경변수에 없으면 서버의 .env에서 읽는다.
+neighbor_url=${NEIGHBOR_HEALTH_URL:-}
+if [ -z "$neighbor_url" ] && [ -f "$env_file" ]; then
+    neighbor_url=$(sed -n 's/^NEIGHBOR_HEALTH_URL=//p' "$env_file" | tail -n 1)
+fi
+if [ -z "$neighbor_url" ]; then
+    skip "이웃 서비스" "NEIGHBOR_HEALTH_URL을 환경변수와 $env_file 어디에도 주지 않았다"
 else
-    code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$NEIGHBOR_HEALTH_URL") || code=000
+    code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$neighbor_url") || code=000
     if [ "$code" = "200" ]; then
         ok "이웃 서비스 (HTTP 200)"
     else
