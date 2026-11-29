@@ -31,6 +31,7 @@ class ComposeProdOverlayTest {
 
     // 서버 메모리를 다른 서비스와 나눠 쓰므로 우리 몫의 상한을 둔다. 올릴 때는 서버의 가용 메모리를 확인하고 올린다.
     private static final long MEMORY_BUDGET_BYTES = 6L * 1024 * 1024 * 1024;
+    private static final long DRILL_MYSQL_MIN_BYTES = 1024L * 1024 * 1024;
     // 같은 서버의 다른 서비스는 기본 가중치(1024)를 쓰므로, 우리는 그보다 낮아야 CPU가 모자랄 때 양보한다.
     private static final int DEFAULT_CPU_SHARES = 1024;
 
@@ -110,6 +111,22 @@ class ComposeProdOverlayTest {
         assertThat(total)
                 .as("서버에서 뜨는 서비스의 mem_limit 합(바이트)")
                 .isLessThanOrEqualTo(MEMORY_BUDGET_BYTES);
+    }
+
+    @Test
+    void 복원_리허설용_MySQL은_tmpfs를_합쳐도_초기화가_끝날_메모리를_가진다() throws IOException, InterruptedException {
+        // given: tmpfs에 쓴 데이터는 컨테이너 메모리 한도에 합산된다.
+        // 서버에서 512m는 MySQL 초기화(약 635MiB)에 모자라 리허설이 뜨지 않았다. 768m는 통과하고, 여유를 두어 1g로 둔다.
+        Map<String, Object> drill = services(effectiveProdConfig("")).get("drill-mysql");
+
+        // when
+        long limit = bytes(drill.get("mem_limit"));
+
+        // then
+        assertThat(drill).containsKey("tmpfs");
+        assertThat(limit)
+                .as("drill-mysql의 mem_limit(바이트)")
+                .isGreaterThanOrEqualTo(DRILL_MYSQL_MIN_BYTES);
     }
 
     @Test

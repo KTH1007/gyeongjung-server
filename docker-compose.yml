@@ -192,7 +192,8 @@ services:
       - --character-set-server=utf8mb4
     tmpfs:
       - /var/lib/mysql
-    mem_limit: 512m
+    # tmpfs에 쓴 데이터도 이 한도에 합산된다. 512m는 서버에서 MySQL 초기화(약 635MiB)에 모자라 뜨지 않았다.
+    mem_limit: 1g
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${DRILL_DB_PASSWORD:-drill-throwaway}"]
       interval: 3s
