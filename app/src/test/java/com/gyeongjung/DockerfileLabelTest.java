@@ -16,6 +16,9 @@ class DockerfileLabelTest {
     private static final Pattern FROM = Pattern.compile("(?m)^FROM\\s");
     private static final Pattern LABEL =
             Pattern.compile("(?m)^LABEL\\s+project=\"?gyeongjung\"?\\s*$");
+    private static final Pattern SOURCE_LABEL =
+            Pattern.compile(
+                    "(?m)^LABEL\\s+org\\.opencontainers\\.image\\.source=\"?https://github\\.com/KTH1007/gyeongjung-server\"?\\s*$");
 
     @Test
     void 우리가_만드는_모든_Dockerfile의_최종_단계에_project_라벨이_있다() throws IOException {
@@ -25,7 +28,7 @@ class DockerfileLabelTest {
 
         // when
         List<Path> unlabeled =
-                dockerfiles.stream().filter(file -> !hasLabelInFinalStage(file)).toList();
+                dockerfiles.stream().filter(file -> !hasLabelInFinalStage(file, LABEL)).toList();
 
         // then
         // Dockerfile을 하나도 못 찾으면 아래 검사가 아무것도 확인하지 못하고 통과한다.
@@ -33,15 +36,35 @@ class DockerfileLabelTest {
         assertThat(unlabeled).as("최종 단계에 LABEL project=gyeongjung이 없는 Dockerfile").isEmpty();
     }
 
+    // ghcr는 이 라벨로 패키지를 저장소에 연결한다. 없으면 패키지가 저장소와 이어지는지가 첫 푸시의 사정에 달려 있다.
+    @Test
+    void 우리가_만드는_모든_Dockerfile의_최종_단계에_저장소_연결_라벨이_있다() throws IOException {
+        // given
+        List<Path> dockerfiles =
+                RepositoryFiles.find(path -> "Dockerfile".equals(path.getFileName().toString()));
+
+        // when
+        List<Path> unlinked =
+                dockerfiles.stream()
+                        .filter(file -> !hasLabelInFinalStage(file, SOURCE_LABEL))
+                        .toList();
+
+        // then
+        assertThat(dockerfiles).hasSizeGreaterThanOrEqualTo(2);
+        assertThat(unlinked)
+                .as("최종 단계에 org.opencontainers.image.source 라벨이 없는 Dockerfile")
+                .isEmpty();
+    }
+
     // 앞 단계(builder)의 라벨은 최종 이미지에 남지 않으므로 마지막 FROM 뒤만 본다.
-    private static boolean hasLabelInFinalStage(Path dockerfile) {
+    private static boolean hasLabelInFinalStage(Path dockerfile, Pattern label) {
         String text = read(dockerfile);
         Matcher from = FROM.matcher(text);
         int lastFrom = -1;
         while (from.find()) {
             lastFrom = from.start();
         }
-        return lastFrom >= 0 && LABEL.matcher(text.substring(lastFrom)).find();
+        return lastFrom >= 0 && label.matcher(text.substring(lastFrom)).find();
     }
 
     private static String read(Path file) {
