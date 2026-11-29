@@ -361,6 +361,92 @@ class PreflightScriptTest {
         assertThat(none.output()).contains("SKIP 이웃 서비스");
     }
 
+    // 서버의 강제 명령은 환경변수를 비우고 실행하므로(env -i) 운영에서는 .env에서 읽지 않으면 이 점검이 한 번도 돌지 않는다.
+    @Test
+    void 이웃_서비스_주소를_환경변수로_주지_않으면_env_파일에서_읽는다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        Path withNeighbor =
+                env(
+                        temp.resolve("with"),
+                        VALID_ENV + "NEIGHBOR_HEALTH_URL=" + NEIGHBOR + "\n",
+                        "rw-------");
+
+        // when
+        Result healthy = preflight(temp.resolve("ok"), Map.of("ENV_FILE", withNeighbor.toString()));
+        Result sick =
+                preflight(
+                        temp.resolve("sick"),
+                        Map.of("ENV_FILE", withNeighbor.toString(), "FAKE_NEIGHBOR_STATUS", "500"));
+
+        // then
+        assertThat(healthy.output()).contains("OK   이웃 서비스");
+        assertThat(hasFailure(sick, "이웃 서비스")).isTrue();
+    }
+
+    @Test
+    void env_파일의_주석_처리된_이웃_서비스_주소는_읽지_않는다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given: .env.example처럼 예시를 주석으로 둔 파일
+        Path commented =
+                env(
+                        temp.resolve("commented"),
+                        VALID_ENV + "# NEIGHBOR_HEALTH_URL=" + NEIGHBOR + "\n",
+                        "rw-------");
+
+        // when
+        Result result = preflight(temp.resolve("run"), Map.of("ENV_FILE", commented.toString()));
+
+        // then
+        assertThat(result.output()).contains("SKIP 이웃 서비스");
+        assertThat(result.calls()).noneMatch(call -> call.contains("neighbor.test"));
+    }
+
+    @Test
+    void env_파일에_이웃_서비스_주소가_여러_줄이면_마지막_줄을_쓴다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given: docker compose도 같은 키가 겹치면 마지막 값을 쓴다
+        Path twice =
+                env(
+                        temp.resolve("twice"),
+                        VALID_ENV
+                                + "NEIGHBOR_HEALTH_URL=http://neighbor.test/first\n"
+                                + "NEIGHBOR_HEALTH_URL=http://neighbor.test/last\n",
+                        "rw-------");
+
+        // when
+        Result result = preflight(temp.resolve("run"), Map.of("ENV_FILE", twice.toString()));
+
+        // then
+        assertThat(result.calls()).anyMatch(call -> call.contains("neighbor.test/last"));
+        assertThat(result.calls()).noneMatch(call -> call.contains("neighbor.test/first"));
+    }
+
+    @Test
+    void 이웃_서비스_주소가_환경변수와_env_파일에_모두_있으면_환경변수를_쓴다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        Path withNeighbor =
+                env(
+                        temp.resolve("with"),
+                        VALID_ENV + "NEIGHBOR_HEALTH_URL=http://neighbor.test/from-file\n",
+                        "rw-------");
+
+        // when
+        Result result =
+                preflight(
+                        temp.resolve("run"),
+                        Map.of(
+                                "ENV_FILE",
+                                withNeighbor.toString(),
+                                "NEIGHBOR_HEALTH_URL",
+                                NEIGHBOR));
+
+        // then
+        assertThat(result.calls()).anyMatch(call -> call.contains("neighbor.test/actuator/health"));
+        assertThat(result.calls()).noneMatch(call -> call.contains("from-file"));
+    }
+
     @Test
     void 하나가_실패해도_나머지를_끝까지_점검해서_모두_보여준다(@TempDir Path temp)
             throws IOException, InterruptedException {
