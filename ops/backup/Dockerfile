@@ -9,3 +9,5 @@ RUN mkdir -p /backups /metrics /offsite && chown mysql:mysql /backups /metrics /
 USER mysql
 # 같은 서버에서 우리 이미지만 골라 정리하는 기준이다 (ops/prune-images.sh)
 LABEL project=gyeongjung
+# ghcr는 이 라벨로 패키지를 이 저장소에 연결한다
+LABEL org.opencontainers.image.source=https://github.com/KTH1007/gyeongjung-server
