@@ -94,6 +94,8 @@ sudo install -m 600 -o gyeongjung-deploy -g gyeongjung-deploy /dev/null /opt/gye
   ENVIRONMENT_NAME=prod
   DISCORD_WEBHOOK_URL=<prod 웹훅>
   PROMETHEUS_HOST_PORT=9091
+  # 같은 서버의 다른 서비스 건강 확인 주소. 200이 아니면 사전 점검이 배포를 막는다(비우면 건너뜀)
+  NEIGHBOR_HEALTH_URL=<다른 서비스의 건강 확인 주소>
   # 서버 밖 백업을 켤 때: OFFSITE_URL과 RCLONE_CONFIG_OFFSITE_* (아래 "서버 밖 백업")
   ```
 - prod 웹훅은 서버 `.env`에만 둔다. 시험과 점검에서 prod 디스코드 채널로 테스트 메시지를 보내지 않는다.
@@ -122,7 +124,7 @@ command="/opt/gyeongjung/ops/ssh-deploy.sh ghcr.io/<소유자 소문자>",no-pty
 
 호스트 키는 믿을 수 있는 곳에서 받아 **지문을 서버와 대조**한다. 서버에서 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`로 지문을 보고, 내 컴퓨터에서 `ssh-keyscan -t ed25519 <호스트>`로 받은 키의 지문(`ssh-keygen -lf -`)과 같은지 본다. 워크플로는 이 값으로 호스트 키를 고정하고 처음 보는 호스트나 다른 키는 접속하지 않는다.
 
-ghcr 패키지(`gyeongjung-server`, `gyeongjung-backup`)는 **공개**로 둔다. 서버에 토큰을 저장하지 않으려는 것이고, 코드가 이미 공개이며 이미지에는 비밀이 들어 있지 않다. 첫 푸시 직후에는 비공개로 생기므로 GitHub의 패키지 설정(Package settings → Change visibility)에서 둘 다 공개로 바꾼다.
+ghcr 패키지(`gyeongjung-server`, `gyeongjung-backup`)는 **공개**로 둔다. 서버에 토큰을 저장하지 않으려는 것이고, 코드가 이미 공개이며 이미지에는 비밀이 들어 있지 않다. 첫 푸시 뒤 Packages 화면에서 두 패키지의 공개 여부를 확인하고, 비공개이면 패키지 설정(Package settings → Change visibility)에서 둘 다 공개로 바꾼다.
 
 ### 6. 준비가 끝났는지 확인
 믿을 수 있는 컴퓨터에서 배포 키로 직접 접속해 본다.
@@ -192,6 +194,10 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 - 버킷의 수명 주기 규칙으로 **30일이 지난 객체를 자동 삭제**한다(서버 안 14일보다 길게).
 - 만들기 전에 콘솔에서 무료 한도(저장 용량, 월 요청 수)를 직접 확인하고 무료 범위 안에서만 쓴다.
 - 서버 `.env`에 `OFFSITE_URL`과 `RCLONE_CONFIG_OFFSITE_*`를 채운다(`.env.example`의 주석 참고). 이 값이 비어 있으면 서버 안 백업만 한다. **서울 API 실수집은 서버 밖 백업이 켜진 뒤에** 켠다.
+- 확인된 항목(2026-11-29 서버에서 실제로 올려 봄): `OFFSITE_URL=offsite:<버킷>`, `RCLONE_CONFIG_OFFSITE_TYPE=s3`, `_PROVIDER=Other`, `_ENDPOINT=https://<네임스페이스>.compat.objectstorage.ap-seoul-1.oraclecloud.com`, `_REGION=ap-seoul-1`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`. `backup.sh`가 `RCLONE_S3_NO_CHECK_BUCKET=true`를 직접 켜므로 `.env`에는 적지 않는다(업로드 전용 키는 버킷 확인과 생성이 거부된다).
+- **값을 넣은 뒤 한 번 시험한다.** 배포 사용자 권한으로 백업 이미지와 같은 버전의 `rclone/rclone` 컨테이너에 `.env`의 `RCLONE_CONFIG_OFFSITE_*`만 넘겨서 ① 파일 올리기가 되고 ② 같은 키로 읽기, 덮어쓰기, 삭제가 **거부되고** ③ 로그인 없이 버킷 주소로 접근하면 404인지 본다. 오라클은 권한이 없는 요청을 "버킷 없음(404)"으로 가려서 거부와 없음이 구분되지 않는다. 올린 시험 파일은 업로드 전용 키로 지울 수 없어서 30일 규칙이 지울 때까지 남는다.
+- **이 키로는 서버 밖 백업을 내려받아 복원해 볼 수 없다.** 복원 리허설은 서버 안의 최신 백업으로 한다. 서버 밖에서 내려받는 복원은 관리자 계정으로 따로 해 본다.
+- 첫 배포에서는 `backup` 서비스가 worker가 DB 스키마를 만들기 전에 한 번 돌아서 테이블이 없다. 그런 백업은 파일을 만들지 않고 로그(`백업할 테이블이 없어 건너뜀`)만 남기고 0으로 끝난다. 성공 시각 지표는 갱신되지 않으므로 계속 건너뛰면 백업 누락 알림이 울린다.
 - 월 점검에서 30일보다 오래된 파일이 없는지와 익명 접근이 거부되는지 본다.
 
 ## 키 교체와 해지
@@ -202,11 +208,11 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 ## 첫 배포 점검표
 첫 배포(PR을 main에 합친 뒤)에서 확인하고 결과를 #14 이슈에 적는다.
 
-**첫 워크플로 실행은 `preflight`에서 막히는 것이 정상이다.** ghcr 패키지가 처음에는 비공개로 만들어져서 서버가 이미지를 확인하지 못하고 종료 코드 12로 끝난다. 두 패키지를 공개로 바꾼 뒤, 같은 커밋 해시를 `tag`에 넣고 워크플로를 다시 실행한다(빌드는 건너뛰고 배포만 한다).
+**첫 워크플로 실행은 실제 배포다.** 2026-11-29의 첫 실행은 막히지 않고 끝까지 진행됐다. ghcr 패키지를 서버가 로그인 없이 받을 수 있었기 때문이다(공개 여부는 GitHub의 Packages 화면에서 확인한다). 패키지가 비공개이면 서버의 `preflight`가 이미지 태그 확인에서 종료 코드 12로 막으므로, 그때는 두 패키지를 공개로 바꾼 뒤 같은 커밋 해시를 `tag`에 넣고 다시 실행한다(빌드는 건너뛰고 배포만 한다). 어느 쪽이든 서버 준비(사용자, Compose, `.env`, 배포 키)가 끝난 뒤에만 워크플로를 누른다.
 1. `preflight`의 모든 항목이 OK다.
 2. 배포 5분 안에 worker `/actuator/health`가 UP이고 Prometheus 타깃이 up이다.
 3. 엄격한 스모크가 통과한다. 자동 배포의 스모크는 기본 항목만 보므로 서버에서 한 번 직접 돌린다: `EXPECTED_ALERT_RULES=7 EXPECTED_PROFILE=prod ./ops/smoke.sh`
-4. `backup` 서비스가 첫 백업을 만들었고 `restore-drill.sh`로 복원이 통과한다.
+4. `backup` 서비스가 첫 백업을 만들었고 `restore-drill.sh`로 복원이 통과한다. **첫 배포 직후의 백업은 worker가 DB 스키마를 만들기 전에 떠서 테이블이 없을 수 있다.** 2026-11-29 첫 배포에서는 483바이트짜리 빈 덤프가 만들어졌고 리허설이 "백업에 테이블이 없다"로 거부했다. 지금은 그런 백업을 건너뛰므로(위 "서버 밖 백업") 백업 파일이 아직 없으면 다음 정기 백업(6시간 안)이나 `docker compose -p gyeongjung exec -T backup /ops/backup/backup.sh`로 만든 뒤 리허설한다. 리허설의 일회용 MySQL은 메모리를 약 640MB 쓴다(`drill-mysql`의 한도가 모자라면 서버에서 뜨지 않는다).
 5. `OFFSITE_URL`을 채우면 백업이 서버 밖에 복사되고, 버킷의 30일 삭제 규칙과 비공개 설정이 맞다.
 6. **일부러 실패시켜 확인한다**: 스모크가 실패하면 이전 이미지로 롤백된다, 배포 직전 백업이 실패하면 배포가 시작되지 않는다.
 7. 배포 전후로 같은 서버의 다른 서비스의 컨테이너 상태와 열린 포트가 그대로이고 접속이 정상이다(배포 전 기록과 비교). 우리 컨테이너가 그쪽 포트를 쓰지 않는다.
