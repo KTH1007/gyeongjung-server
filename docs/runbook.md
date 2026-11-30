@@ -76,7 +76,7 @@
 
 ### nginx 로그의 `api could not be resolved` 반복
 - **의미**: nginx가 아직 없는 `api` 컨테이너 이름을 조회하다 실패하는 것이다. 약 30초마다 한 줄씩 남는다(api는 계획 2에서 생긴다).
-- **조치**: 없다. 서비스에 영향이 없고(`/healthz` 정상) 로그는 크기 한도(10MB×3)가 있다. api를 배포한 뒤에도 계속 나오면 그때 원인을 본다. 진짜 오류를 찾을 때는 이 줄을 빼고 본다: `docker compose logs nginx | grep -v 'could not be resolved'`
+- **조치**: 이 로그 자체는 조치할 것이 없고 크기 한도(10MB×3)가 있다. 다만 `/healthz`는 nginx만 확인할 뿐 api 가용성을 보장하지 않는다. **api를 배포하기 전에는 `/` 같은 api로 가는 요청이 502로 실패한다**(2026-11-30 서버에서 확인). 사용자가 붙기 전의 상태라 정상이다. api를 배포한 뒤에도 이 로그가 계속 나오면 그때 원인을 본다. 진짜 오류를 찾을 때는 이 줄을 빼고 본다: `docker compose logs nginx | grep -v 'could not be resolved'`
 
 ## 복구 절차
 데이터가 지워졌거나 비호환 마이그레이션을 되돌려야 할 때 쓴다. 백업 파일 이름의 시각은 UTC다.
