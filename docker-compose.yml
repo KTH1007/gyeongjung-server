@@ -113,7 +113,7 @@ services:
 
   nginx:
     profiles: ["proxy"]
-    image: nginx:1.30.7-alpine
+    image: nginx:1.31.0-alpine
     <<: *shared-host
     cpu_shares: 512
     environment:
