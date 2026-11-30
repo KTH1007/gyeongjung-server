@@ -16,7 +16,7 @@
 - **JVM(worker 앱 지표)**: 가동 시간, 힙 사용률, DB 연결(사용 중), 힙 메모리, 비힙 메모리, GC 일시정지, 스레드, 프로세스 CPU, DB 커넥션 풀.
 - **호스트(서버 전체, 같은 서버의 다른 서비스 포함)**: 호스트 디스크 여유(%), 호스트 메모리. 메모리의 "가용"은 사용 가능한 양이고 `free -h`의 `available`과 같은 값이다(사용 중이 아니다).
 - **타깃 상태**: Prometheus가 worker, node, prometheus를 수집하는지(1이 정상).
-- **대시보드에 없는 것**: 컨테이너별 메모리와 재시작, nginx와 MySQL 지표, 백업 경과 시간 패널. 컨테이너가 메모리 한도에 닿았는지는 서버에서 `docker stats --no-stream`, 재시작 횟수는 `docker inspect -f '{{.RestartCount}}' <컨테이너>`, 강제 종료(OOM)는 `docker events --since 1h --until 0s --filter event=oom`으로 본다.
+- **대시보드에 없는 것**: 컨테이너별 메모리와 재시작, nginx와 MySQL 지표, 백업 경과 시간 패널. 컨테이너가 메모리 한도에 닿았는지는 서버에서 `docker stats --no-stream`, 재시작 횟수는 `docker inspect -f '{{.RestartCount}}' <컨테이너>`, 지난 강제 종료(OOM)는 관리자 계정에서 `sudo dmesg -T | grep 'Memory cgroup out of memory'`로 본다(커널 시각이 몇 분 어긋날 수 있으니 재시작 시각과 맞춰 본다). `docker events`는 최근 256개만 기억하고 헬스체크 이벤트가 몇 분 만에 밀어내서 지난 OOM을 찾는 데는 쓸 수 없다.
 
 ## 알림별 대응
 
