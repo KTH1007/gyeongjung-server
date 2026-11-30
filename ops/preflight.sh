@@ -91,15 +91,18 @@ fi
 # 앞 공백, export, = 주변 공백, 값을 감싼 따옴표, 따옴표 없는 값 뒤의 " #" 주석. 같은 키가 여러 번이면 마지막 줄을 쓴다.
 # = 바로 뒤의 #은 주석이 아니라 값이다(Compose 5.1.1로 확인). 읽지 못하면 값이 있는데도 이 점검들이 건너뛰어지거나 엉뚱한 값을 쓴다.
 env_value() {
-    local key=$1 line value="" pattern double single
+    local key=$1 line value="" pattern double single bs='\' q='"'
     pattern="^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=[[:space:]]*(.*)\$"
     while IFS= read -r line || [ -n "$line" ]; do
         if [[ $line =~ $pattern ]]; then value=${BASH_REMATCH[2]}; fi
     done < "$env_file"
-    double='^"(.*)"[[:space:]]*(#.*)?$'
-    single="^'(.*)'[[:space:]]*(#.*)?\$"
+    # 따옴표로 감싼 값은 첫 번째 이스케이프되지 않은 닫는 따옴표에서 끝나고 그 뒤는 Compose처럼 모두 버린다(주석 안의 따옴표 포함).
+    # 큰따옴표 안의 \"는 따옴표 문자다. \n 같은 다른 이스케이프는 해석하지 않는다(URL에는 쓰지 않는다).
+    double='^"(([^"\\]|\\.)*)".*$'
+    single="^'([^']*)'.*\$"
     if [[ $value =~ $double ]]; then
         value=${BASH_REMATCH[1]}
+        value=${value//"$bs$q"/$q}
     elif [[ $value =~ $single ]]; then
         value=${BASH_REMATCH[1]}
     else

@@ -432,17 +432,7 @@ class PreflightScriptTest {
     void 이웃_서비스_주소는_Compose가_읽는_여러_표기를_같은_값으로_읽는다(@TempDir Path temp)
             throws IOException, InterruptedException {
         // given
-        Map<String, String> expectedUrlByNotation = new LinkedHashMap<>();
-        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL = " + NEIGHBOR, NEIGHBOR);
-        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=\"" + NEIGHBOR + "\"", NEIGHBOR);
-        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL='" + NEIGHBOR + "'", NEIGHBOR);
-        expectedUrlByNotation.put("export NEIGHBOR_HEALTH_URL=" + NEIGHBOR, NEIGHBOR);
-        expectedUrlByNotation.put("  NEIGHBOR_HEALTH_URL=" + NEIGHBOR, NEIGHBOR);
-        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=" + NEIGHBOR + " # 이웃 서비스", NEIGHBOR);
-        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=\"" + NEIGHBOR + "\" # 이웃 서비스", NEIGHBOR);
-        // 값 안에서 공백 없이 붙은 #은 주석이 아니라 값의 일부다
-        expectedUrlByNotation.put(
-                "NEIGHBOR_HEALTH_URL=" + NEIGHBOR + "#fragment", NEIGHBOR + "#fragment");
+        Map<String, String> expectedUrlByNotation = neighborNotations();
 
         // when
         List<String> unreadable = new ArrayList<>();
@@ -610,6 +600,31 @@ class PreflightScriptTest {
 
     private static boolean hasFailure(Result result, String label) {
         return result.failures().stream().anyMatch(line -> line.startsWith("FAIL " + label));
+    }
+
+    // 표기와, Compose가 그 표기에서 읽는 주소의 짝이다.
+    private static Map<String, String> neighborNotations() {
+        Map<String, String> expectedUrlByNotation = new LinkedHashMap<>();
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL = " + NEIGHBOR, NEIGHBOR);
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=\"" + NEIGHBOR + "\"", NEIGHBOR);
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL='" + NEIGHBOR + "'", NEIGHBOR);
+        expectedUrlByNotation.put("export NEIGHBOR_HEALTH_URL=" + NEIGHBOR, NEIGHBOR);
+        expectedUrlByNotation.put("  NEIGHBOR_HEALTH_URL=" + NEIGHBOR, NEIGHBOR);
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=" + NEIGHBOR + " # 이웃 서비스", NEIGHBOR);
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=\"" + NEIGHBOR + "\" # 이웃 서비스", NEIGHBOR);
+        // 주석 안의 따옴표를 값으로 끌어들이면 정상 서비스도 점검에 실패한다. 닫는 따옴표는 첫 번째 이스케이프되지 않은 것이다
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=\"" + NEIGHBOR + "\" # \"probe\"", NEIGHBOR);
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL='" + NEIGHBOR + "' # 'probe'", NEIGHBOR);
+        // Compose는 닫는 따옴표 뒤의 나머지를, 공백 없이 붙은 것까지 값에서 뺀다
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=\"" + NEIGHBOR + "\" extra", NEIGHBOR);
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=\"" + NEIGHBOR + "\"#tail", NEIGHBOR);
+        // 큰따옴표 안의 \"는 따옴표 문자다
+        expectedUrlByNotation.put(
+                "NEIGHBOR_HEALTH_URL=\"" + NEIGHBOR + "?q=\\\"1\\\"\"", NEIGHBOR + "?q=\"1\"");
+        // 값 안에서 공백 없이 붙은 #은 주석이 아니라 값의 일부다
+        expectedUrlByNotation.put(
+                "NEIGHBOR_HEALTH_URL=" + NEIGHBOR + "#fragment", NEIGHBOR + "#fragment");
+        return expectedUrlByNotation;
     }
 
     private record Result(int exitCode, String output, List<String> calls) {
