@@ -387,11 +387,16 @@ class PreflightScriptTest {
     @Test
     void env_파일의_주석_처리된_이웃_서비스_주소는_읽지_않는다(@TempDir Path temp)
             throws IOException, InterruptedException {
-        // given: .env.example처럼 예시를 주석으로 둔 파일
+        // given: .env.example처럼 예시를 주석으로 둔 파일, 그리고 이름이 비슷한 다른 키
         Path commented =
                 env(
                         temp.resolve("commented"),
-                        VALID_ENV + "# NEIGHBOR_HEALTH_URL=" + NEIGHBOR + "\n",
+                        VALID_ENV
+                                + "# NEIGHBOR_HEALTH_URL="
+                                + NEIGHBOR
+                                + "\nOLD_NEIGHBOR_HEALTH_URL="
+                                + NEIGHBOR
+                                + "\n",
                         "rw-------");
 
         // when
@@ -420,6 +425,89 @@ class PreflightScriptTest {
         // then
         assertThat(result.calls()).anyMatch(call -> call.contains("neighbor.test/last"));
         assertThat(result.calls()).noneMatch(call -> call.contains("neighbor.test/first"));
+    }
+
+    // Compose가 같은 값으로 읽는 표기다(2026-11-30 Compose 5.1.1로 확인). 읽지 못하면 주소가 있는데도 이 점검을 조용히 건너뛴다.
+    @Test
+    void 이웃_서비스_주소는_Compose가_읽는_여러_표기를_같은_값으로_읽는다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        Map<String, String> expectedUrlByNotation = new LinkedHashMap<>();
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL = " + NEIGHBOR, NEIGHBOR);
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=\"" + NEIGHBOR + "\"", NEIGHBOR);
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL='" + NEIGHBOR + "'", NEIGHBOR);
+        expectedUrlByNotation.put("export NEIGHBOR_HEALTH_URL=" + NEIGHBOR, NEIGHBOR);
+        expectedUrlByNotation.put("  NEIGHBOR_HEALTH_URL=" + NEIGHBOR, NEIGHBOR);
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=" + NEIGHBOR + " # 이웃 서비스", NEIGHBOR);
+        expectedUrlByNotation.put("NEIGHBOR_HEALTH_URL=\"" + NEIGHBOR + "\" # 이웃 서비스", NEIGHBOR);
+        // 값 안에서 공백 없이 붙은 #은 주석이 아니라 값의 일부다
+        expectedUrlByNotation.put(
+                "NEIGHBOR_HEALTH_URL=" + NEIGHBOR + "#fragment", NEIGHBOR + "#fragment");
+
+        // when
+        List<String> unreadable = new ArrayList<>();
+        int run = 0;
+        for (Map.Entry<String, String> entry : expectedUrlByNotation.entrySet()) {
+            Path file =
+                    env(temp.resolve("env" + run), VALID_ENV + entry.getKey() + "\n", "rw-------");
+            Result result =
+                    preflight(temp.resolve("run" + run), Map.of("ENV_FILE", file.toString()));
+            if (result.calls().stream().noneMatch(call -> call.endsWith(" " + entry.getValue()))) {
+                unreadable.add(entry.getKey());
+            }
+            run++;
+        }
+
+        // then
+        assertThat(unreadable).as("읽지 못한 표기").isEmpty();
+    }
+
+    @Test
+    void 필수_값도_Compose가_읽는_여러_표기로_써도_통과한다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        Path file =
+                env(
+                        temp.resolve("notations"),
+                        """
+                        export COMPOSE_FILE = docker-compose.yml:docker-compose.prod.yml
+                        DB_USERNAME="gyeongjung"
+                        DB_PASSWORD='secret' # 앱 계정
+                          GRAFANA_ADMIN_PASSWORD = secret
+                        """,
+                        "rw-------");
+
+        // when
+        Result result = preflight(temp.resolve("run"), Map.of("ENV_FILE", file.toString()));
+
+        // then
+        assertThat(result.output()).contains("OK   .env");
+    }
+
+    @Test
+    void 따옴표만_있는_빈_값은_비어_있다고_본다(@TempDir Path temp) throws IOException, InterruptedException {
+        // given
+        List<String> emptyNotations = List.of("DB_PASSWORD=\"\"", "DB_PASSWORD=''", "DB_PASSWORD=");
+        List<String> accepted = new ArrayList<>();
+        int run = 0;
+
+        // when
+        for (String notation : emptyNotations) {
+            Path file =
+                    env(
+                            temp.resolve("env" + run),
+                            VALID_ENV.replace("DB_PASSWORD=secret", notation),
+                            "rw-------");
+            Result result =
+                    preflight(temp.resolve("run" + run), Map.of("ENV_FILE", file.toString()));
+            if (!hasFailure(result, ".env")) {
+                accepted.add(notation);
+            }
+            run++;
+        }
+
+        // then
+        assertThat(accepted).as("비어 있는데 통과한 표기").isEmpty();
     }
 
     @Test
