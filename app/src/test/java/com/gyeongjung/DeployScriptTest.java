@@ -9,8 +9,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 // 배포 스크립트의 약속을 지킨다. 서버 없이 docker, 스모크, 이미지 정리를 가짜로 바꿔 끼워서
 // "무엇을 어떤 순서로 부르고 어떤 종료 코드로 끝나는지"만 확인한다. 진짜 docker로 도는 것은 로컬 시험으로 따로 확인한다.
@@ -273,6 +278,27 @@ class DeployScriptTest {
                         smokeOn(NEW),
                         smokeOn(NEW),
                         "prune");
+    }
+
+    // 새 worker가 뜨는 중에 수집이 한 번 실패하면 다음 수집은 수집 주기 뒤이고, 그 수집도 timeout까지 걸릴 수 있다.
+    // 재시도 창(첫 시도 뒤에 기다리는 시간의 합)이 수집 주기의 세 배보다 짧으면 정상 배포가 되돌려질 수 있다.
+    @Test
+    void 스모크_재시도_창은_Prometheus_수집_주기의_세_배_이상이다() throws IOException {
+        // given
+        String deployScript = Files.readString(RepositoryFiles.root().resolve("ops/deploy.sh"));
+        int attempts = scriptDefault(deployScript, "SMOKE_ATTEMPTS");
+        int pollSeconds = scriptDefault(deployScript, "DEPLOY_POLL_SECONDS");
+
+        // when
+        int windowSeconds = (attempts - 1) * pollSeconds;
+        int scrapeSeconds = scrapeIntervalSeconds();
+
+        // then
+        assertThat(windowSeconds)
+                .as(
+                        "스모크 재시도 창(초) = (%d - 1) x %d, 수집 주기 %d초의 세 배 이상이어야 한다",
+                        attempts, pollSeconds, scrapeSeconds)
+                .isGreaterThanOrEqualTo(3 * scrapeSeconds);
     }
 
     @Test
@@ -687,6 +713,26 @@ class DeployScriptTest {
         env.put("PRUNE_COMMAND", temp.resolve("prune.sh").toString());
         env.put("ROLLING_COMMAND", temp.resolve("rolling.sh").toString());
         env.putAll(scenario);
+    }
+
+    private static int scriptDefault(String script, String variable) {
+        Matcher matcher = Pattern.compile("\\$\\{" + variable + ":-(\\d+)}").matcher(script);
+        assertThat(matcher.find()).as("deploy.sh의 ${%s:-숫자} 기본값", variable).isTrue();
+        return Integer.parseInt(matcher.group(1));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static int scrapeIntervalSeconds() throws IOException {
+        String yaml =
+                Files.readString(RepositoryFiles.root().resolve("ops/prometheus/prometheus.yml"));
+        Map<String, Object> config = new Yaml(new SafeConstructor(new LoaderOptions())).load(yaml);
+        Map<String, Object> global = (Map<String, Object>) config.get("global");
+        Matcher matcher =
+                Pattern.compile("(\\d+)(s|m)")
+                        .matcher(String.valueOf(global.get("scrape_interval")));
+        assertThat(matcher.matches()).as("global.scrape_interval은 15s나 1m 같은 형식").isTrue();
+        int value = Integer.parseInt(matcher.group(1));
+        return matcher.group(2).equals("m") ? value * 60 : value;
     }
 
     private static void install(Path file, String script) throws IOException {
