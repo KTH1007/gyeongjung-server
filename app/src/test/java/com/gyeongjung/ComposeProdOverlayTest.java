@@ -11,6 +11,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
@@ -32,6 +35,9 @@ class ComposeProdOverlayTest {
     // 서버 메모리를 다른 서비스와 나눠 쓰므로 우리 몫의 상한을 둔다. 올릴 때는 서버의 가용 메모리를 확인하고 올린다.
     private static final long MEMORY_BUDGET_BYTES = 6L * 1024 * 1024 * 1024;
     private static final long DRILL_MYSQL_MIN_BYTES = 1024L * 1024 * 1024;
+    // .env.example에서 주석 처리된 예시 줄까지 포함해 서버 밖 백업 항목 이름을 뽑는다
+    private static final Pattern OFFSITE_KEY =
+            Pattern.compile("(?m)^#?\\s*(RCLONE_CONFIG_OFFSITE_[A-Z_]+)=");
     // 같은 서버의 다른 서비스는 기본 가중치(1024)를 쓰므로, 우리는 그보다 낮아야 CPU가 모자랄 때 양보한다.
     private static final int DEFAULT_CPU_SHARES = 1024;
 
@@ -127,6 +133,27 @@ class ComposeProdOverlayTest {
         assertThat(limit)
                 .as("drill-mysql의 mem_limit(바이트)")
                 .isGreaterThanOrEqualTo(DRILL_MYSQL_MIN_BYTES);
+    }
+
+    // 안내한 항목이 backup 서비스에 전달되지 않으면 값을 넣어도 적용되지 않는다. REGION이 이렇게 문서에만 있었다(2026-11-30).
+    @Test
+    void 환경_예시가_안내하는_서버_밖_백업_항목은_backup_서비스에_모두_전달된다() throws IOException, InterruptedException {
+        // given
+        Set<String> guided = new TreeSet<>();
+        Matcher matcher =
+                OFFSITE_KEY.matcher(
+                        Files.readString(RepositoryFiles.root().resolve(".env.example")));
+        while (matcher.find()) {
+            guided.add(matcher.group(1));
+        }
+        Map<String, Object> backup = services(effectiveProdConfig("")).get("backup");
+
+        // when
+        Set<String> passed = environmentKeys(backup);
+
+        // then
+        assertThat(guided).as(".env.example이 안내하는 서버 밖 백업 항목").hasSizeGreaterThanOrEqualTo(5);
+        assertThat(passed).as("backup 서비스가 받는 환경변수").containsAll(guided);
     }
 
     @Test
@@ -291,6 +318,11 @@ class ComposeProdOverlayTest {
     @SuppressWarnings("unchecked")
     private static List<String> securityOptions(Map<String, Object> service) {
         return (List<String>) service.getOrDefault("security_opt", List.of());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Set<String> environmentKeys(Map<String, Object> service) {
+        return ((Map<String, Object>) service.get("environment")).keySet();
     }
 
     private static long bytes(Object memLimit) {
