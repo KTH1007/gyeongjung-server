@@ -46,6 +46,10 @@ updates:
       # 앱의 Flyway는 Boot가 정하므로 CLI만 메이저를 올리지 않는다. 12.x 안의 갱신은 받고 FlywayCliVersionTest가 어긋남을 잡는다.
       - dependency-name: flyway/flyway
         update-types: ["version-update:semver-major"]
+      # nginx는 안정 계열(짝수 마이너, 1.30.x)에만 머문다. 메인라인(홀수 마이너, 1.31.x)은 올리지 않고 패치(1.30.8 등)만 받는다.
+      # 안정 계열이 바뀔 때(1.32 등)는 자동 PR이 오지 않으므로 사람이 compose 파일들의 nginx 태그를 함께 올린다.
+      - dependency-name: nginx
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
