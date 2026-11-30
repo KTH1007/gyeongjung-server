@@ -4,7 +4,7 @@
 services:
   api:
     profiles: ["proxy"]
-    image: nginx:1.30.7-alpine
+    image: nginx:1.30.8-alpine
     environment:
       # 값을 바꾸면 compose가 설정이 달라진 것으로 보고 복제본을 교체 대상으로 삼는다(롤링 시험의 "새 버전").
       STUB_VERSION: ${STUB_VERSION:-1}
