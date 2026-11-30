@@ -8,6 +8,16 @@
 - 로그: `docker compose logs --tail 200 <서비스>`
 - 메모리: `docker stats --no-stream`
 
+## 대시보드와 알림 폴더 읽는 법
+| 이름 | 정체 | 보여주는 것 |
+|---|---|---|
+| 알림 폴더 `운영` | 알림 규칙을 모은 폴더(Alerting → Alert rules). 대시보드 폴더가 아니라서 Dashboards에서는 비어 있는 것이 정상 | 규칙 7개의 상태(정상이면 Normal) |
+| 대시보드 `JVM과 호스트 개요` | 폴더 없이(General) 있는 대시보드 1개. 30초마다 갱신, 기본 최근 3시간 | 아래 |
+- **JVM(worker 앱 지표)**: 가동 시간, 힙 사용률, DB 연결(사용 중), 힙 메모리, 비힙 메모리, GC 일시정지, 스레드, 프로세스 CPU, DB 커넥션 풀.
+- **호스트(서버 전체, 같은 서버의 다른 서비스 포함)**: 호스트 디스크 여유(%), 호스트 메모리. 메모리의 "가용"은 사용 가능한 양이고 `free -h`의 `available`과 같은 값이다(사용 중이 아니다).
+- **타깃 상태**: Prometheus가 worker, node, prometheus를 수집하는지(1이 정상).
+- **대시보드에 없는 것**: 컨테이너별 메모리와 재시작, nginx와 MySQL 지표, 백업 경과 시간 패널. 컨테이너가 메모리 한도에 닿았는지는 서버에서 `docker stats --no-stream`, 재시작 횟수는 `docker inspect -f '{{.RestartCount}}' <컨테이너>`, 강제 종료(OOM)는 `docker events --since 1h --until 0s --filter event=oom`으로 본다.
+
 ## 알림별 대응
 
 ### JVM 힙 사용률 85% 초과 (`jvm-heap-high`, 5분 지속)

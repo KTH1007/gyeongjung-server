@@ -35,6 +35,9 @@ class ComposeProdOverlayTest {
     // 서버 메모리를 다른 서비스와 나눠 쓰므로 우리 몫의 상한을 둔다. 올릴 때는 서버의 가용 메모리를 확인하고 올린다.
     private static final long MEMORY_BUDGET_BYTES = 6L * 1024 * 1024 * 1024;
     private static final long DRILL_MYSQL_MIN_BYTES = 1024L * 1024 * 1024;
+    // 서버에서 잰 최고 사용량으로 정한 서비스별 최소 한도(MiB). 이보다 낮추려면 다시 재야 한다.
+    private static final Map<String, Long> MIN_MEMORY_MIB =
+            Map.of("grafana", 768L, "worker", 1024L, "backup", 256L);
     // .env.example에서 주석 처리된 예시 줄까지 포함해 서버 밖 백업 항목 이름을 뽑는다
     private static final Pattern OFFSITE_KEY =
             Pattern.compile("(?m)^#?\\s*(RCLONE_CONFIG_OFFSITE_[A-Z_]+)=");
@@ -154,6 +157,27 @@ class ComposeProdOverlayTest {
         // then
         assertThat(guided).as(".env.example이 안내하는 서버 밖 백업 항목").hasSizeGreaterThanOrEqualTo(5);
         assertThat(passed).as("backup 서비스가 받는 환경변수").containsAll(guided);
+    }
+
+    // 대시보드를 열면 Grafana가 384MiB 한도를 넘어 강제 종료됐다(2026-11-30, 최고 380MiB, 익명 메모리만 325MiB).
+    // worker는 JVM 힙 상한이 한도의 60%라서 부하가 걸리면 한도 근처까지 가고, backup은 데이터가 늘면 덤프와 업로드에 더 쓴다.
+    @Test
+    void 측정으로_정한_서비스별_최소_메모리_한도를_지킨다() throws IOException, InterruptedException {
+        // given
+        Map<String, Map<String, Object>> services = serverServices();
+
+        // when
+        List<String> belowMinimum = new ArrayList<>();
+        MIN_MEMORY_MIB.forEach((name, minimumMib) -> {
+            long limit = bytes(services.get(name).get("mem_limit"));
+            if (limit < minimumMib * 1024 * 1024) {
+                belowMinimum.add(
+                        name + " 한도 " + limit / (1024 * 1024) + "MiB < " + minimumMib + "MiB");
+            }
+        });
+
+        // then
+        assertThat(belowMinimum).as("최소 한도에 못 미치는 서비스").isEmpty();
     }
 
     @Test
