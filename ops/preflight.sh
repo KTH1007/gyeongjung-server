@@ -87,6 +87,28 @@ else
     fail "메모리" "가용 메모리가 ${min_memory_mb}MB 이상이어야 한다 (지금 ${available_mem_kb:-알 수 없음}KB)"
 fi
 
+# .env에서 키 하나의 값을 읽는다. 파일을 실행하지 않고(source하지 않음) Compose가 같은 값으로 읽는 표기를 처리한다:
+# 앞 공백, export, = 주변 공백, 값을 감싼 따옴표, 따옴표 없는 값 뒤의 " #" 주석. 같은 키가 여러 번이면 마지막 줄을 쓴다.
+# = 바로 뒤의 #은 주석이 아니라 값이다(Compose 5.1.1로 확인). 읽지 못하면 값이 있는데도 이 점검들이 건너뛰어지거나 엉뚱한 값을 쓴다.
+env_value() {
+    local key=$1 line value="" pattern double single
+    pattern="^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=[[:space:]]*(.*)\$"
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ $line =~ $pattern ]]; then value=${BASH_REMATCH[2]}; fi
+    done < "$env_file"
+    double='^"(.*)"[[:space:]]*(#.*)?$'
+    single="^'(.*)'[[:space:]]*(#.*)?\$"
+    if [[ $value =~ $double ]]; then
+        value=${BASH_REMATCH[1]}
+    elif [[ $value =~ $single ]]; then
+        value=${BASH_REMATCH[1]}
+    else
+        value=${value%%[[:space:]]#*}
+        value=${value%"${value##*[![:space:]]}"}
+    fi
+    printf '%s' "$value"
+}
+
 # 7. 서버 .env. 값을 읽기만 한다(source하지 않는다). 로컬용 .env를 복사해 오거나 시험용 오버레이가 남아 있으면 서버가 그 구성으로 뜬다.
 check_env_file() {
     if [ ! -f "$env_file" ]; then
@@ -99,10 +121,10 @@ check_env_file() {
     perm=$(ls -ld "$env_file" | cut -c1-10)
     [ "${perm:4:6}" = "------" ] || problems="$problems 권한이 $perm (비밀번호가 담긴 파일이라 600이어야 한다);"
     for key in DB_USERNAME DB_PASSWORD GRAFANA_ADMIN_PASSWORD; do
-        value=$(sed -n "s/^${key}=//p" "$env_file" | tail -n 1)
+        value=$(env_value "$key")
         [ -n "$value" ] || problems="$problems $key 값이 비어 있다;"
     done
-    compose_file=$(sed -n 's/^COMPOSE_FILE=//p' "$env_file" | tail -n 1)
+    compose_file=$(env_value COMPOSE_FILE)
     case "$compose_file" in
         *docker-compose.prod.yml*) ;;
         *) problems="$problems COMPOSE_FILE에 docker-compose.prod.yml이 없다;" ;;
@@ -154,7 +176,7 @@ fi
 # 서버의 강제 명령은 환경변수를 비우고(env -i) 실행하므로, 환경변수에 없으면 서버의 .env에서 읽는다.
 neighbor_url=${NEIGHBOR_HEALTH_URL:-}
 if [ -z "$neighbor_url" ] && [ -f "$env_file" ]; then
-    neighbor_url=$(sed -n 's/^NEIGHBOR_HEALTH_URL=//p' "$env_file" | tail -n 1)
+    neighbor_url=$(env_value NEIGHBOR_HEALTH_URL)
 fi
 if [ -z "$neighbor_url" ]; then
     skip "이웃 서비스" "NEIGHBOR_HEALTH_URL을 환경변수와 $env_file 어디에도 주지 않았다"
