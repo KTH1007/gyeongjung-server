@@ -98,7 +98,7 @@ sudo install -m 600 -o gyeongjung-deploy -g gyeongjung-deploy /dev/null /opt/gye
   NEIGHBOR_HEALTH_URL=<다른 서비스의 건강 확인 주소>
   # 서버 밖 백업을 켤 때: OFFSITE_URL과 RCLONE_CONFIG_OFFSITE_* (아래 "서버 밖 백업")
   ```
-- 사전 점검(`ops/preflight.sh`)은 `.env`를 실행하지 않고 읽으며, Compose가 같은 값으로 읽는 표기(값을 감싼 따옴표, `=` 주변 공백, `export`, 값 뒤의 ` #` 주석)를 같은 값으로 읽는다. `=` 바로 뒤의 `#`은 주석이 아니라 값이다(Compose 5.1.1로 확인, 서버의 Compose 2.24.0은 확인하지 못했다).
+- 사전 점검(`ops/preflight.sh`)은 `.env`를 실행하지 않고 읽으며, Compose가 같은 값으로 읽는 표기(값을 감싼 따옴표, `=` 주변 공백, `export`, 값 뒤의 ` #` 주석)를 같은 값으로 읽는다. `=` 바로 뒤의 `#`은 주석이 아니라 값이다. 따옴표로 감싼 값은 첫 번째 닫는 따옴표에서 끝나고 그 뒤는 무시하며, 큰따옴표 안의 `\"`는 따옴표 문자로 읽는다(`\n` 같은 다른 이스케이프는 해석하지 않는다). Compose 5.1.1로 확인했고 서버의 Compose 2.24.0은 확인하지 못했다.
 - prod 웹훅은 서버 `.env`에만 둔다. 시험과 점검에서 prod 디스코드 채널로 테스트 메시지를 보내지 않는다.
 
 ### 4. 배포 키와 강제 명령
