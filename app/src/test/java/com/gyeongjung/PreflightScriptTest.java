@@ -677,16 +677,10 @@ class PreflightScriptTest {
         env.put("PATH", temp.resolve("bin") + File.pathSeparator + System.getenv("PATH"));
         env.put("FAKE_STATE", temp.resolve("state").toString());
         env.put("IMAGE_REGISTRY", REGISTRY);
-        env.put("PREFLIGHT_PORTS", String.valueOf(freePort()));
+        env.put("PREFLIGHT_PORTS", String.valueOf(FreePort.pick()));
         env.put("ENV_FILE", env(temp.resolve("default"), VALID_ENV, "rw-------").toString());
         env.put("MEMINFO_FILE", meminfo(temp.resolve("mem"), 8_000_000));
         env.putAll(scenario);
-    }
-
-    private static int freePort() throws IOException {
-        try (ServerSocket socket = new ServerSocket(0)) {
-            return socket.getLocalPort();
-        }
     }
 
     private static Path env(Path dir, String content, String permissions) throws IOException {
