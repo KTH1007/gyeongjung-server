@@ -159,7 +159,7 @@ nginx는 `tls-certs` 볼륨에 인증서가 없으면 뜨지 않는다. Let's En
 - 갱신되면 발급 때 certbot이 저장해 둔 훅(`deploy-hook.sh`)이 새 인증서를 `tls-certs` 볼륨에 넣고, nginx가 스스로 파일 변경을 보고 재로드한다(`CERT_RELOAD_INTERVAL`, 기본 600초). 인증서와 키가 서로 안 맞는 중간 상태는 반영하지 않고 기존 인증서로 계속 응답한다. 갱신이 성공으로 끝나도 훅이 실패해 볼륨에 못 넣을 수 있어서, 갱신 컨테이너가 매 주기마다 볼륨의 파일과 최신 인증서를 비교해 다르면 다시 넣고 못 넣으면 알린다. 갱신 컨테이너에 Docker 소켓이나 nginx와의 프로세스 공유는 주지 않았다.
 - 발급과 갱신은 같은 이미지, 같은 토큰 경로(`/run/secrets/cloudflare.ini`), 같은 훅 경로(`/hooks/deploy-hook.sh`)를 써야 한다. 갱신 설정이 발급 때 그 경로들을 볼륨에 적어 두기 때문이고, `ComposeProdOverlayTest`가 지킨다.
 - **갱신 실패 알림**: `certbot renew`가 실패하면 디스코드로 `[환경] 인증서 갱신에 실패했다(certbot 종료 코드 N)`를 보낸다. 실패가 이어지면 12시간마다 반복된다. 컨테이너가 죽으면 이 알림도 없다.
-- **만료 임박 알림**: `blackbox_exporter`가 nginx가 실제로 내주는 인증서의 만료일을 1분마다 읽고, 남은 기간이 14일 미만이면 Grafana 규칙 `tls-cert-expiry`가 디스코드로 알린다. 갱신 컨테이너와 따로 두어서, 갱신이 조용히 멈춰도 알 수 있다. 지표가 아예 없어도(nginx나 blackbox가 안 돎) 알린다. 규칙이 하나 늘어 스모크의 `EXPECTED_ALERT_RULES`는 8이다.
+- **만료 임박 알림**: `blackbox_exporter`가 nginx가 실제로 내주는 인증서의 만료일을 1분마다 읽고, 남은 기간이 14일 미만이면 Grafana 규칙 `tls-cert-expiry`가 디스코드로 알린다. 갱신 컨테이너와 따로 두어서, 갱신이 조용히 멈춰도 알 수 있다. 지표가 아예 없어도(nginx나 blackbox가 안 돎) 알린다. 방문자가 받는 Cloudflare 인증서는 서버 인증서와 따로 `edge-tls-expiry` 수집 작업이 공개 주소(`https://api.<도메인>/healthz`)에 접속해 만료일을 읽고, 남은 기간이 10일 미만이면 규칙 `edge-tls-cert-expiry`가 알린다(이 서버에서 공개 주소로 나갈 수 있어야 하고, 못 나가면 지표가 없어져 같은 규칙이 알린다). 규칙이 둘 늘어 스모크의 `EXPECTED_ALERT_RULES`는 9다.
 - 메모리 한도(`certbot`과 `certbot-renew` 256MiB, `blackbox` 64MiB)는 서버에서 재지 않은 값이다.
 
 ## 배포하기
@@ -238,7 +238,7 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 **첫 워크플로 실행은 실제 배포다.** 2026-11-29의 첫 실행은 막히지 않고 끝까지 진행됐다. ghcr 패키지를 서버가 로그인 없이 받을 수 있었기 때문이다(공개 여부는 GitHub의 Packages 화면에서 확인한다). 패키지가 비공개이면 서버의 `preflight`가 이미지 태그 확인에서 종료 코드 12로 막으므로, 그때는 두 패키지를 공개로 바꾼 뒤 같은 커밋 해시를 `tag`에 넣고 다시 실행한다(빌드는 건너뛰고 배포만 한다). 어느 쪽이든 서버 준비(사용자, Compose, `.env`, 배포 키)가 끝난 뒤에만 워크플로를 누른다.
 1. `preflight`의 모든 항목이 OK다.
 2. 배포 5분 안에 worker `/actuator/health`가 UP이고 Prometheus 타깃이 up이다.
-3. 엄격한 스모크가 통과한다. 자동 배포의 스모크는 기본 항목만 보므로 서버에서 한 번 직접 돌린다: `EXPECTED_ALERT_RULES=8 EXPECTED_PROFILE=prod ./ops/smoke.sh`
+3. 엄격한 스모크가 통과한다. 자동 배포의 스모크는 기본 항목만 보므로 서버에서 한 번 직접 돌린다: `EXPECTED_ALERT_RULES=9 EXPECTED_PROFILE=prod ./ops/smoke.sh`. **설정 파일(`ops/prometheus/`, `ops/grafana/`)만 바뀐 배포는 배포가 Prometheus와 Grafana를 다시 만들지 않아 새 설정이 읽히지 않는다(#63에서 고칠 때까지).** 이 스모크가 "알림 규칙이 N개다"로 실패하면 서버에서 `docker compose -p gyeongjung up -d --no-deps --force-recreate prometheus`를 먼저 돌리고, 1분 이상 뒤에 `grafana`를 같은 명령으로 다시 만든다(Grafana를 먼저 만들면 새 규칙이 Prometheus의 값 없음을 보고 오탐한다).
 4. `backup` 서비스가 첫 백업을 만들었고 `restore-drill.sh`로 복원이 통과한다. **첫 배포 직후의 백업은 worker가 DB 스키마를 만들기 전에 떠서 테이블이 없을 수 있다.** 2026-11-29 첫 배포에서는 483바이트짜리 빈 덤프가 만들어졌고 리허설이 "백업에 테이블이 없다"로 거부했다. 지금은 그런 백업을 건너뛰므로(위 "서버 밖 백업") 백업 파일이 아직 없으면 다음 정기 백업(6시간 안)이나 `docker compose -p gyeongjung exec -T backup /ops/backup/backup.sh`로 만든 뒤 리허설한다(새 환경은 이 백업을 만들기 전에 5분 뒤 "백업 지표가 없습니다" 알림이 울리는 것이 정상이다). 리허설의 일회용 MySQL은 메모리를 약 640MB 쓴다(`drill-mysql`의 한도가 모자라면 서버에서 뜨지 않는다).
 5. `OFFSITE_URL`을 채우면 백업이 서버 밖에 복사되고, 버킷의 30일 삭제 규칙과 비공개 설정이 맞다.
 6. **일부러 실패시켜 확인한다**: 스모크가 실패하면 이전 이미지로 롤백된다, 배포 직전 백업이 실패하면 배포가 시작되지 않는다.

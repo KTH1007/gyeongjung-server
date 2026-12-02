@@ -52,6 +52,27 @@ class AlertRulesTest {
         assertThat(summary(rule)).contains("-9000");
     }
 
+    @Test
+    void 방문자용_인증서_규칙은_공개_주소의_만료까지_10일_미만이면_발화하고_지표가_없어도_알린다() throws IOException {
+        // given
+        Map<String, Object> rule = ruleByUid("edge-tls-cert-expiry");
+
+        // when
+        String query = ((String) model(rule, "A").get("expr")).replaceAll("\\s+", " ").trim();
+        Map<String, Object> evaluator = evaluator(rule, "C");
+
+        // then: Cloudflare는 만료 약 30일 전부터 갱신을 시도하므로 10일 미만이면 갱신이 3주 가까이 실패한 것이다.
+        // 서버 인증서 규칙과 다른 수집 작업(edge-tls-expiry)을 봐야 하고, 지표가 없어도(blackbox가 안 돌거나
+        // 서버에서 공개 주소로 못 나감) 알려야 한다. -9999는 "지표 없음" 표식이다.
+        assertThat(query)
+                .contains("probe_ssl_earliest_cert_expiry{job=\"edge-tls-expiry\"}")
+                .contains("/ 86400")
+                .contains("or on() vector(-9999)");
+        assertThat(evaluator).containsEntry("type", "lt").containsEntry("params", List.of(10));
+        assertThat(rule).containsEntry("noDataState", "Alerting");
+        assertThat(summary(rule)).contains("-9000");
+    }
+
     // noDataState가 OK이면 값이 없을 때 알림이 만들어지지 않아 요약을 그릴 일이 없다. 그 외 상태에서
     // 값이 없는데 $values.B.Value를 그대로 쓰면 %!f(<nil>)가 찍힌다 (#34).
     @Test

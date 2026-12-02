@@ -43,6 +43,35 @@ class TlsMonitoringConfigTest {
     }
 
     @Test
+    void Prometheus는_방문자가_받는_공개_주소의_인증서도_같은_blackbox_모듈로_1분마다_수집한다() throws IOException {
+        // given: 방문자가 보는 인증서는 Cloudflare가 내주므로 서버 안 nginx가 아니라 공개 주소로 읽어야 한다(#39)
+        Map<String, Object> job = scrapeJob("edge-tls-expiry");
+
+        // when
+        Map<String, Object> params = map(job.get("params"));
+        List<Map<String, Object>> targets = list(job.get("static_configs"));
+        List<Map<String, Object>> relabels = list(job.get("relabel_configs"));
+
+        // then
+        assertThat(job)
+                .containsEntry("metrics_path", "/probe")
+                .containsEntry("scrape_interval", "1m");
+        assertThat(params).containsEntry("module", List.of("tls_expiry"));
+        assertThat(targets.get(0))
+                .containsEntry("targets", List.of("https://api.gyeongjung.dpdns.org/healthz"));
+        assertThat(relabels)
+                .anySatisfy(relabel ->
+                        assertThat(relabel)
+                                .containsEntry("target_label", "__address__")
+                                .containsEntry("replacement", "blackbox:9115"));
+        assertThat(relabels)
+                .anySatisfy(relabel ->
+                        assertThat(relabel)
+                                .containsEntry("source_labels", List.of("__address__"))
+                                .containsEntry("target_label", "__param_target"));
+    }
+
+    @Test
     void 만료_수집은_1분마다_한다() throws IOException {
         // given: 수집이 5분보다 드물면 지표가 오래돼(staleness) 규칙이 값 없음으로 보고 알림을 오발한다
         Map<String, Object> job = scrapeJob("tls-expiry");

@@ -81,6 +81,16 @@
   마지막 줄의 만료일은 epoch 초이고, `probe_success`가 1이면 nginx의 HTTPS가 응답한다는 뜻이다.
 - **조치**: 위 `ps`에서 멈춘 서비스를 먼저 살린다. `certbot-renew`가 멈췄으면 `docker compose -p gyeongjung up -d certbot-renew`, `blackbox`가 멈췄으면(요약이 "지표가 없습니다"일 때) `docker compose -p gyeongjung up -d blackbox`, `nginx`가 멈췄으면 `docker compose -p gyeongjung up -d nginx`. nginx가 인증서 오류로 시작하지 못하면(`docker compose -p gyeongjung logs --tail 100 nginx`) 그 오류를 먼저 고친다. 볼륨의 인증서는 `docker compose -p gyeongjung --profile tls run --rm -e TLS_DOMAIN=api.<도메인> --entrypoint sh certbot /hooks/check-cert.sh`로 점검하고, 파일이 없거나 짝이 맞지 않으면 `docs/deploy.md` 7절대로 다시 발급한다. 그다음 로그에서 갱신이 실패하는 원인(아래 "인증서 갱신에 실패했다")을 고친 뒤 `docker compose -p gyeongjung exec certbot-renew certbot renew`로 직접 갱신한다. 갱신 시기가 아니면(만료까지 30일 넘게 남음) 아무 일도 하지 않는다. 갱신되면 nginx가 10분 안에 스스로 재로드하고, 급하면 `docker compose -p gyeongjung exec nginx nginx -s reload`. 갱신된 뒤 알림이 몇 분 안에 해소되는지 본다.
 
+### 방문자용(Cloudflare) 인증서 만료가 10일 이내 (`edge-tls-cert-expiry`, 10분 지속)
+- **의미**: 방문자가 받는 인증서(Cloudflare Universal SSL)가 10일 안에 만료된다. Cloudflare는 만료 약 30일 전부터 갱신을 시도하므로 3주 가까이 갱신이 안 된 것이다. 서버 인증서와 달리 이 갱신은 우리가 하지 않는다. 요약이 "지표가 없습니다"이면 blackbox가 안 돌거나 이 서버에서 공개 주소(`https://api.<도메인>`)로 접속하지 못하는 것이다(서버의 DNS나 인터넷 연결, Cloudflare 장애). 만료되면 방문자의 브라우저가 인증서 오류를 보여 준다. 서버 쪽 서비스와 서버 인증서는 영향이 없다.
+- **먼저 볼 것**:
+  ```
+  docker compose -p gyeongjung ps blackbox
+  docker compose -p gyeongjung exec nginx wget -q -O - 'http://blackbox:9115/probe?module=tls_expiry&target=https://api.<도메인>/healthz' | grep -E 'probe_success|probe_ssl_earliest_cert_expiry'
+  ```
+  `probe_success`가 1이고 만료일(epoch 초)이 나오면 서버에서 공개 주소가 읽히는 것이다. 서버 밖에서는 `openssl s_client -connect api.<도메인>:443 -servername api.<도메인> </dev/null 2>/dev/null | openssl x509 -noout -enddate`로 방문자가 받는 인증서의 만료일을 본다.
+- **조치**: 요약이 "지표가 없습니다"이면 `blackbox`를 살리고(`docker compose -p gyeongjung up -d blackbox`) 위 조회로 서버에서 공개 주소가 읽히는지(`probe_success`가 1인지) 본다. 만료일이 실제로 가까우면 Cloudflare 대시보드의 SSL/TLS > 에지 인증서에서 범용 인증서의 상태와 만료일을 확인한다(평소에는 "활성"과 만료일이 보인다). 상태가 이상하면 Cloudflare 문서나 지원에 문의한다. 갱신이 막히는 흔한 원인(DNS 레코드를 프록시 끔으로 바꿈, CAA 레코드 제한 등)이 있다고 알려져 있지만 이 서비스에서 확인한 절차는 아니다.
+
 ### 디스코드 메시지 `[환경] 인증서 갱신에 실패했다(certbot 종료 코드 N)`
 - **의미**: 갱신 컨테이너가 `certbot renew`에서 실패했다. 실패가 이어지면 12시간마다 같은 메시지가 온다. 만료까지는 아직 여유가 있을 수 있으니(갱신은 만료 30일 전부터 시도한다) 알림 직후에 바로 서비스가 멈추지는 않는다.
 - **먼저 볼 것**: `docker compose -p gyeongjung logs --tail 200 certbot-renew`
