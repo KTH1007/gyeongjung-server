@@ -1,6 +1,6 @@
 name: deploy
 
-# 수동 실행만 한다. 자동 배포는 도메인과 TLS를 붙이는 #39에서 정한다.
+# 수동 실행만 한다. 자동 배포는 #61에서 정한다.
 on:
   workflow_dispatch:
     inputs:
