@@ -27,5 +27,34 @@ services:
     mem_limit: 32m
 
   nginx:
+    # 시험용 인증서(make-test-cert.sh가 만든다)를 운영과 같은 경로에 마운트한다.
     volumes:
-      - ./ops/nginx/test/trust-docker-network.conf:/etc/nginx/conf.d/zz-test-trust.conf:ro
+      - ${TEST_CERT_DIR:-./ops/nginx/test/certs}:/etc/nginx/certs:ro
+    # 시험에서는 이 컴퓨터에서만 닿는 127.0.0.1로 연다. 운영의 공개 포트는 docker-compose.prod.yml이 정한다.
+    ports:
+      - "127.0.0.1:8443:443"
+    networks:
+      default: {}
+      edge:
+        # 시험용 도메인 이름으로 edge 네트워크의 클라이언트가 HTTPS 인증서 이름 검증까지 하며 접속한다
+        aliases: [api.gyeongjung.test]
+
+  # Cloudflare 자리. 운영에서는 Cloudflare 대역의 주소에서 nginx로 연결이 온다. 시험에서는 그 대역 안의 주소를 가진 컨테이너가
+  # 같은 역할을 한다. nginx의 신뢰 설정을 시험용으로 바꾸지 않고 운영 설정 그대로 방문자 IP 복원을 시험하려는 것이다.
+  edge-client:
+    profiles: ["proxy"]
+    image: nginx:1.30.8-alpine
+    entrypoint: ["sleep", "infinity"]
+    volumes:
+      - ${TEST_CERT_DIR:-./ops/nginx/test/certs}:/certs:ro
+    networks:
+      edge:
+        ipv4_address: 173.245.48.2
+    mem_limit: 32m
+
+networks:
+  # 173.245.48.0/20은 Cloudflare 대역이라 운영 nginx가 이 주소에서 온 CF-Connecting-IP를 믿는다. 시험 컴퓨터 안에서만 쓰는 가짜 네트워크다.
+  edge:
+    ipam:
+      config:
+        - subnet: 173.245.48.0/29

@@ -18,11 +18,14 @@ services:
   node-exporter:
     restart: unless-stopped
 
-  # 포트 설정을 일부러 두지 않는다. 기본 설정의 127.0.0.1:8088만 열려서 SSH 터널로만 접근한다.
-  # 호스트의 80과 443은 같은 서버의 다른 서비스가 쓰고, 외부 공개 방식은 #39에서 정한다.
+  # 기본 설정의 127.0.0.1:8088은 SSH 터널로만 접근한다. 거기에 Cloudflare가 보내는 HTTPS를 받는 포트를 하나만 더 공개한다.
+  # 호스트의 80과 443은 같은 서버의 다른 서비스가 쓰므로 8443으로 받고, Cloudflare의 Origin Rule이 그 포트로 보낸다(#39).
+  # 오라클 보안 목록에서 이 포트의 출발지를 Cloudflare 대역으로 제한한다. 공개 포트는 이것 하나뿐이어야 한다(ComposeProdOverlayTest).
   nginx:
     profiles: !reset []
     restart: unless-stopped
+    ports:
+      - "8443:443"
 
   backup:
     profiles: !reset []

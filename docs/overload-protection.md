@@ -33,7 +33,7 @@
 2. `docker compose up -d nginx`로 컨테이너를 다시 만든다. 한도는 컨테이너가 시작할 때 설정 템플릿(`ops/nginx/templates/default.conf.template`)에 채워지므로 `nginx -s reload`로는 반영되지 않는다.
 3. 값이 숫자가 아니면 nginx가 시작하지 못한다. 한도 없이 조용히 뜨지 않게 하려는 것이다.
 
-시험은 `ops/nginx/test/verify.sh`의 [9]~[11]이다 (한도, 응답 형식, 기본값, 잘못된 값).
+시험은 `ops/nginx/test/verify.sh`의 [9]~[11]이다 (한도, 응답 형식, 기본값, 잘못된 값). 방문자 IP가 필요한 시험은 Cloudflare 대역(173.245.48.0/20) 안의 주소를 가진 컨테이너(`edge-client`)가 보내서 nginx의 신뢰 설정을 시험용으로 바꾸지 않고 운영 설정 그대로 확인한다.
 
 ## 앱과 DB
 ### DB 연결 풀

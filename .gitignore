@@ -16,3 +16,6 @@ logs/
 *.sql.gz
 HELP.md
 .superpowers/
+
+# nginx TLS 시험이 매번 만드는 시험용 인증서(ops/nginx/test/make-test-cert.sh)
+ops/nginx/test/certs/

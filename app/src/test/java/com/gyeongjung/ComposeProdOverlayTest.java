@@ -45,7 +45,7 @@ class ComposeProdOverlayTest {
     private static final int DEFAULT_CPU_SHARES = 1024;
 
     @Test
-    void 서버_설정은_127_0_0_1이_아닌_곳에_포트를_열지_않는다() throws IOException, InterruptedException {
+    void 서버_설정이_모든_주소에_여는_포트는_nginx의_443_하나뿐이다() throws IOException, InterruptedException {
         // given
         Map<String, Object> config = effectiveProdConfig("");
 
@@ -55,10 +55,59 @@ class ComposeProdOverlayTest {
                 .forEach((name, service) ->
                         ports(service).stream()
                                 .filter(port -> !"127.0.0.1".equals(port.get("host_ip")))
-                                .forEach(port -> exposed.add(name + " " + port)));
+                                .forEach(port ->
+                                        exposed.add(
+                                                name
+                                                        + " "
+                                                        + port.get("target")
+                                                        + "->"
+                                                        + port.get("published"))));
 
         // then
-        assertThat(exposed).as("공개 포트는 모두 127.0.0.1에만 묶여야 한다 (외부 공개는 #39에서 한다)").isEmpty();
+        assertThat(exposed)
+                .as(
+                        "127.0.0.1이 아닌 곳에 열리는 포트. 이웃과 나눠 쓰는 서버라서 Cloudflare가 받는 nginx의 443(호스트 8443) 하나만 허용한다")
+                .containsExactly("nginx 443->8443");
+    }
+
+    @Test
+    void nginx는_인증서_볼륨을_읽기_전용으로_마운트한다() throws IOException, InterruptedException {
+        // given
+        Map<String, Object> nginx = services(effectiveProdConfig("")).get("nginx");
+
+        // when
+        Map<String, Object> certs =
+                volumes(nginx).stream()
+                        .filter(volume -> "/etc/nginx/certs".equals(volume.get("target")))
+                        .findFirst()
+                        .orElse(Map.of());
+
+        // then
+        assertThat(certs).as("/etc/nginx/certs 마운트").isNotEmpty();
+        assertThat(certs).as("nginx는 인증서를 읽기만 한다").containsEntry("read_only", true);
+    }
+
+    @Test
+    void 서버가_공개하는_호스트_포트는_모두_사전_점검의_기본_포트에_들어_있다() throws IOException, InterruptedException {
+        // given: 서버 .env는 Prometheus를 9091로 둔다(기본 9090은 같은 서버의 다른 서비스와 겹칠 수 있다)
+        Map<String, Object> config = effectiveProdConfig("PROMETHEUS_HOST_PORT=9091\n");
+        String script = Files.readString(RepositoryRoot.path().resolve("ops/preflight.sh"));
+        Matcher defaults =
+                Pattern.compile("ports=\\$\\{PREFLIGHT_PORTS:-\"([^\"]*)\"\\}").matcher(script);
+        assertThat(defaults.find()).as("preflight.sh의 PREFLIGHT_PORTS 기본값").isTrue();
+        Set<String> checked = new HashSet<>(List.of(defaults.group(1).trim().split("\\s+")));
+
+        // when
+        Set<String> published = new TreeSet<>();
+        services(config)
+                .values()
+                .forEach(service ->
+                        ports(service)
+                                .forEach(port ->
+                                        published.add(String.valueOf(port.get("published")))));
+
+        // then
+        assertThat(checked).as("배포 전에 비어 있는지 보는 포트").containsAll(published);
     }
 
     @Test
@@ -322,6 +371,11 @@ class ComposeProdOverlayTest {
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> ports(Map<String, Object> service) {
         return (List<Map<String, Object>>) service.getOrDefault("ports", List.of());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> volumes(Map<String, Object> service) {
+        return (List<Map<String, Object>>) service.getOrDefault("volumes", List.of());
     }
 
     private static String publishedPort(Map<String, Object> config, String service) {

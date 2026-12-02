@@ -130,6 +130,8 @@ services:
       - ./ops/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./ops/nginx/templates:/etc/nginx/templates:ro
       - ./ops/nginx/errors:/usr/share/nginx/errors:ro
+      # 인증서와 키. nginx는 읽기만 한다(발급과 갱신은 따로 둘 갱신 컨테이너가 쓴다).
+      - tls-certs:/etc/nginx/certs:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
       interval: 30s
@@ -220,3 +222,4 @@ volumes:
   grafana-data:
   backup-data:
   backup-metrics:
+  tls-certs:
