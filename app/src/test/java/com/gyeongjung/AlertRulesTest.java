@@ -32,6 +32,26 @@ class AlertRulesTest {
         assertThat(evaluator).containsEntry("type", "lt").containsEntry("params", List.of(10));
     }
 
+    @Test
+    void 서버_인증서_규칙은_만료까지_14일_미만이면_발화하고_지표가_없어도_알린다() throws IOException {
+        // given
+        Map<String, Object> rule = ruleByUid("tls-cert-expiry");
+
+        // when
+        String query = ((String) model(rule, "A").get("expr")).replaceAll("\\s+", " ").trim();
+        Map<String, Object> evaluator = evaluator(rule, "C");
+
+        // then: Let's Encrypt는 만료 약 30일 전부터 갱신하므로 14일 미만이면 갱신이 2주 넘게 실패한 것이다.
+        // 지표가 아예 없으면(nginx나 blackbox가 안 돎) 이 규칙이 유일한 안전망이라 알려야 한다. -9999는 "지표 없음" 표식이다.
+        assertThat(query)
+                .contains("probe_ssl_earliest_cert_expiry{job=\"tls-expiry\"}")
+                .contains("/ 86400")
+                .contains("or on() vector(-9999)");
+        assertThat(evaluator).containsEntry("type", "lt").containsEntry("params", List.of(14));
+        assertThat(rule).containsEntry("noDataState", "Alerting");
+        assertThat(summary(rule)).contains("-9000");
+    }
+
     // noDataState가 OK이면 값이 없을 때 알림이 만들어지지 않아 요약을 그릴 일이 없다. 그 외 상태에서
     // 값이 없는데 $values.B.Value를 그대로 쓰면 %!f(<nil>)가 찍힌다 (#34).
     @Test

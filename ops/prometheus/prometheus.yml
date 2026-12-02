@@ -11,6 +11,23 @@ scrape_configs:
     static_configs:
       - targets: ['node-exporter:9100']
 
+  # nginx가 내주는 서버 인증서의 만료일. blackbox_exporter가 HTTPS 접속을 대신 해 보고 만료일을 지표로 준다(#39).
+  # 5분보다 드물게 수집하면 지표가 오래돼 규칙이 값 없음으로 보므로 1분마다 한다.
+  - job_name: tls-expiry
+    scrape_interval: 1m
+    metrics_path: /probe
+    params:
+      module: [tls_expiry]
+    static_configs:
+      - targets: ['https://nginx:443/healthz']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
   - job_name: prometheus
     static_configs:
       - targets: ['localhost:9090']

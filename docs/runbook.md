@@ -69,6 +69,24 @@
 ### 디스코드 메시지 `[환경] 서버 밖 복사 실패: …`
 서버 안 백업은 저장됐고 서버 밖으로 복사만 실패했다. `OFFSITE_URL`과 저장소 키, 네트워크를 확인한다. 고친 뒤 `docker compose exec backup /ops/backup/backup.sh`로 새 백업을 만들면 함께 복사된다. 서버가 사라질 때를 대비한 사본이므로 오래 방치하지 않는다.
 
+### 서버 인증서 만료가 14일 이내 (`tls-cert-expiry`, 10분 지속)
+- **의미**: nginx가 지금 내주는 인증서가 14일 안에 만료된다. Let's Encrypt 인증서는 만료 약 30일 전부터 갱신되므로 갱신이 2주 넘게 실패했다는 뜻이다. 요약이 "지표가 없습니다"이면 nginx나 blackbox가 안 도는 것이다. 이 규칙은 갱신 컨테이너가 죽어서 "갱신 실패" 메시지도 못 보내는 경우의 안전망이다. **만료되면 Cloudflare Full (strict)가 연결을 거절한다(526).**
+- **먼저 볼 것**:
+  ```
+  docker compose -p gyeongjung ps certbot-renew nginx blackbox
+  docker compose -p gyeongjung logs --tail 100 certbot-renew
+  docker compose -p gyeongjung exec certbot-renew certbot certificates
+  docker compose -p gyeongjung exec nginx wget -q -O - 'http://blackbox:9115/probe?module=tls_expiry&target=https://nginx:443/healthz' | grep -E 'probe_success|probe_ssl_earliest_cert_expiry'
+  ```
+  마지막 줄의 만료일은 epoch 초이고, `probe_success`가 1이면 nginx의 HTTPS가 응답한다는 뜻이다.
+- **조치**: 컨테이너가 죽었으면 `docker compose -p gyeongjung up -d certbot-renew`. 로그에서 갱신이 실패하는 원인(아래 "인증서 갱신에 실패했다")을 고친 뒤 `docker compose -p gyeongjung exec certbot-renew certbot renew`로 직접 갱신한다. 갱신 시기가 아니면(만료까지 30일 넘게 남음) 아무 일도 하지 않는다. 갱신되면 nginx가 10분 안에 스스로 재로드하고, 급하면 `docker compose -p gyeongjung exec nginx nginx -s reload`. 갱신된 뒤 알림이 몇 분 안에 해소되는지 본다.
+
+### 디스코드 메시지 `[환경] 인증서 갱신에 실패했다(certbot 종료 코드 N)`
+- **의미**: 갱신 컨테이너가 `certbot renew`에서 실패했다. 실패가 이어지면 12시간마다 같은 메시지가 온다. 만료까지는 아직 여유가 있을 수 있으니(갱신은 만료 30일 전부터 시도한다) 알림 직후에 바로 서비스가 멈추지는 않는다.
+- **먼저 볼 것**: `docker compose -p gyeongjung logs --tail 200 certbot-renew`
+- **가능한 원인**(일반적으로 알려진 것이고 이 서버에서 겪은 것은 아직 없다): Cloudflare 토큰이 만료되거나 폐기되거나 권한이 바뀜(서버 `.env`의 `CLOUDFLARE_CREDENTIALS_FILE` 경로, 파일 내용과 권한 600 확인), Let's Encrypt 한도(같은 이름은 7일에 5번), DNS 전파 지연, 네트워크.
+- **조치**: 원인을 고친 뒤 `docker compose -p gyeongjung exec certbot-renew certbot renew`로 다시 시도한다. 갱신 전체 과정을 인증서를 바꾸지 않고 시험하려면 `... certbot renew --dry-run`(스테이징 서버를 쓰고 배포 훅은 돌리지 않는다). 토큰 파일을 새 파일로 바꿔 끼웠다면 컨테이너가 옛 파일을 계속 볼 수 있으니 `docker compose -p gyeongjung up -d --force-recreate certbot-renew`로 다시 만든다.
+
 ## 배포 실패 대응
 배포는 GitHub의 deploy 워크플로로 하고(`docs/deploy.md`), 실패하면 종료 코드로 어디서 멈췄는지 알 수 있다. 서버에서 볼 기록은 배포 사용자의 `~/.gyeongjung/deploy.log`(호출마다 줄 단위)와 `docker compose -p gyeongjung logs --tail 200 <서비스>`다.
 
@@ -126,3 +144,4 @@
 - `docker compose exec backup ls -lt /backups | head`로 정기 백업이 6시간 간격으로 쌓이는지 본다.
 - 가장 최근 백업으로 `restore-drill.sh`를 돌려서 복원과 마이그레이션 적용이 되는지 본다.
 - `OFFSITE_URL`이 설정돼 있다면 서버 밖 저장소에도 최근 파일이 있는지 본다.
+- `docker compose -p gyeongjung exec certbot-renew certbot certificates`로 서버 인증서의 만료일을 본다. 만료까지 30일 안쪽인데 갱신되지 않았다면 알림이 오기 전에 원인을 찾는다.

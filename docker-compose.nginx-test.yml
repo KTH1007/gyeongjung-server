@@ -27,6 +27,9 @@ services:
     mem_limit: 32m
 
   nginx:
+    environment:
+      # 운영 기본은 600초다. 시험이 오래 기다리지 않게 1초로 줄인다.
+      CERT_RELOAD_INTERVAL: "1"
     # 시험용 인증서(make-test-cert.sh가 만든다)를 운영과 같은 경로에 마운트한다.
     volumes:
       - ${TEST_CERT_DIR:-./ops/nginx/test/certs}:/etc/nginx/certs:ro
@@ -55,6 +58,10 @@ services:
 networks:
   # 173.245.48.0/20은 Cloudflare 대역이라 운영 nginx가 이 주소에서 온 CF-Connecting-IP를 믿는다. 시험 컴퓨터 안에서만 쓰는 가짜 네트워크다.
   edge:
+    # 내부 네트워크로 둔다. 이 네트워크의 게이트웨이(173.245.48.1)도 Cloudflare 대역 안이라서, Docker가 호스트에서 게시된 포트로 온
+    # 연결을 이 네트워크로 전달하면 nginx가 그 연결을 Cloudflare로 믿고 위조된 CF-Connecting-IP를 받아들인다. Docker Desktop에서
+    # 5회 중 1회꼴로 재현됐다. 내부 네트워크는 게시된 포트의 전달에 쓰이지 않는다.
+    internal: true
     ipam:
       config:
         - subnet: 173.245.48.0/29

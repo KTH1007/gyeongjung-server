@@ -44,7 +44,7 @@ GitHub Actions의 deploy 워크플로 (수동 실행, main 브랜치만)
   | Prometheus | `127.0.0.1:${PROMETHEUS_HOST_PORT}` | 서버 `.env`에서 `9091`로 둔다(기본 9090은 겹칠 수 있다) |
   | Grafana | `127.0.0.1:3000` | |
 
-  nginx는 `tls-certs` 볼륨의 `fullchain.pem`과 `privkey.pem`이 없거나 서로 맞지 않으면 **뜨지 않는다**(평문으로만 조용히 뜨지 않게 일부러 그렇게 했다). 그래서 이 설정을 처음 배포하기 전에 볼륨에 인증서가 있어야 한다. 인증서 발급과 갱신 컨테이너는 아직 없고(#39), 지금은 사전 점검이 이를 확인하지 않는다.
+  nginx는 `tls-certs` 볼륨의 `fullchain.pem`과 `privkey.pem`이 없거나 서로 맞지 않으면 **뜨지 않는다**(평문으로만 조용히 뜨지 않게 일부러 그렇게 했다). 그래서 이 설정을 처음 배포하기 전에 볼륨에 인증서가 있어야 한다. 첫 발급 방법은 아래 "7. TLS 인증서 첫 발급"에 있다. 자동 갱신은 `certbot-renew` 컨테이너가 하고(7절), 사전 점검은 볼륨 안을 읽지 못해서 인증서를 확인하지 않는다(대신 운영 발급 직후 `check-cert.sh`가 점검한다).
 
   배포 전 `preflight`가 이 포트들이 비어 있는지 본다. 같은 서버의 다른 서비스가 쓰는 포트 목록은 저장소 밖의 점검 기록에 있다.
 - 컨테이너는 CPU 우선순위(`cpu_shares`)를 낮게, 메모리 부족 때 먼저 죽을 순서(`oom_score_adj`)를 높게 주고, 새 권한을 얻지 못하게(`no-new-privileges`) 했다. 우리 이미지의 컨테이너는 리눅스 권한도 모두 뺐다.
@@ -100,6 +100,8 @@ sudo install -m 600 -o gyeongjung-deploy -g gyeongjung-deploy /dev/null /opt/gye
   # 같은 서버의 다른 서비스 건강 확인 주소. 200이 아니면 사전 점검이 배포를 막는다(비우면 건너뜀)
   NEIGHBOR_HEALTH_URL=<다른 서비스의 건강 확인 주소>
   # 서버 밖 백업을 켤 때: OFFSITE_URL과 RCLONE_CONFIG_OFFSITE_* (아래 "서버 밖 백업")
+  # 서버 인증서 자동 갱신(7절). Cloudflare API 토큰 파일의 절대 경로. 없으면 갱신 컨테이너가 갱신 때 실패한다
+  CLOUDFLARE_CREDENTIALS_FILE=<토큰 파일의 절대 경로>
   ```
 - 사전 점검(`ops/preflight.sh`)은 `.env`를 실행하지 않고 읽으며, Compose가 같은 값으로 읽는 표기(값을 감싼 따옴표, `=` 주변 공백, `export`, 값 뒤의 ` #` 주석)를 같은 값으로 읽는다. `=` 바로 뒤의 `#`은 주석이 아니라 값이다. 따옴표로 감싼 값은 첫 번째 닫는 따옴표에서 끝나고 그 뒤는 무시하며, 큰따옴표 안의 `\"`는 따옴표 문자로 읽는다(`\n` 같은 다른 이스케이프는 해석하지 않는다). Compose 5.1.1로 확인했고 서버의 Compose 2.24.0은 확인하지 못했다. 지원하지 않는 표기는 `KEY: 값`(콜론 구분, Compose 5.1.1은 읽지만 서버의 2.24.0이 받는지 확인하지 못했다)과 탭 뒤의 `#`(Compose는 값으로 두는데 우리는 주석으로 자른다)다. 이웃 주소를 읽지 못하면 점검이 `SKIP`으로 보이고, 필수 키와 `COMPOSE_FILE`은 읽지 못하면 실패해서 배포가 막히므로 안전하다. `.env`에는 `KEY=값`으로 쓴다.
 - prod 웹훅은 서버 `.env`에만 둔다. 시험과 점검에서 prod 디스코드 채널로 테스트 메시지를 보내지 않는다.
@@ -138,6 +140,27 @@ ssh -i ./gyeongjung-deploy gyeongjung-deploy@<호스트> ls            # 거부(
 ssh -i ./gyeongjung-deploy gyeongjung-deploy@<호스트>               # 셸도 거부(126)
 ```
 `preflight`의 FAIL 항목을 모두 고친다. 확인이 끝나면 **개인 키 파일(`gyeongjung-deploy`)을 지운다.** 키는 GitHub 비밀에만 남긴다.
+
+### 7. TLS 인증서: 첫 발급은 사용자가 직접(새 nginx를 처음 배포하기 전에 한 번), 이후는 자동 갱신
+nginx는 `tls-certs` 볼륨에 인증서가 없으면 뜨지 않는다. Let's Encrypt에서 DNS 검증으로 발급한다(80번 포트를 같은 서버의 다른 서비스가 써서 HTTP 검증은 쓸 수 없다). 발급 스크립트 `ops/tls/issue-cert.sh`는 가짜 docker로 시험했고 **서버에서 실행해 본 적은 없다.**
+1. Cloudflare에서 이 존의 `Zone → DNS → Edit` 권한만 가진 API 토큰을 만든다. 전역 API 키는 쓰지 않으며 스크립트도 거절한다.
+2. 서버의 저장소 밖에 파일을 만든다. 내용은 `dns_cloudflare_api_token = <토큰>` 한 줄이고 권한은 600이다. 토큰은 채팅과 저장소에 올리지 않는다.
+3. 스테이징(시험용 서버)으로 먼저 돌린다. 이 인증서는 브라우저와 Cloudflare가 믿지 않아서 nginx 볼륨에는 들어가지 않는다.
+   ```
+   TLS_DOMAIN=api.<도메인> TLS_EMAIL=<이메일> CLOUDFLARE_CREDENTIALS_FILE=<토큰 파일의 절대 경로> ops/tls/issue-cert.sh staging
+   ```
+   성공하면 마지막에 `<도메인>-staging` 이름의 인증서 목록이 나온다. 이 과정에서 존에 `_acme-challenge` TXT 레코드가 잠깐 생겼다 지워진다.
+4. 같은 명령에서 `staging`을 `production`으로 바꿔 진짜 발급을 한다. 도메인 이름이 공개 인증서 투명성 로그에 영구히 남고, 같은 이름은 7일에 5번까지만 발급된다.
+5. 운영 발급이 끝나면 스크립트가 볼륨의 두 파일을 자동으로 점검한다(`ops/tls/check-cert.sh`: 파일이 있는지, 만료까지 14일 넘게 남았는지, 키가 인증서와 한 쌍인지, `TLS_DOMAIN` 이름이 있는지). 나중에 다시 보려면 `docker compose --profile tls run --rm -e TLS_DOMAIN=api.<도메인> --entrypoint sh certbot /hooks/check-cert.sh`를 돌린다. 사전 점검(`preflight`)은 서버에 아무것도 만들지 않는 규칙이라 볼륨 안을 읽지 못해서 이 점검이 따로 있다.
+6. 서버 `.env`에 `CLOUDFLARE_CREDENTIALS_FILE=<토큰 파일의 절대 경로>`를 적는다. 배포가 `certbot-renew`를 띄우고, 이 값이 있어야 갱신이 된다.
+
+**갱신과 알림** (구현과 시험은 끝났고 서버에서 돌려 본 적은 없다)
+- 인증서는 90일이다. `certbot-renew`가 시작하자마자 한 번, 이후 12시간마다 `certbot renew`를 돈다. 만료가 30일보다 많이 남았으면 아무것도 하지 않는다.
+- 갱신되면 발급 때 certbot이 저장해 둔 훅(`deploy-hook.sh`)이 새 인증서를 `tls-certs` 볼륨에 넣고, nginx가 스스로 파일 변경을 보고 재로드한다(`CERT_RELOAD_INTERVAL`, 기본 600초). 인증서와 키가 서로 안 맞는 중간 상태는 반영하지 않고 기존 인증서로 계속 응답한다. 갱신 컨테이너에 Docker 소켓이나 nginx와의 프로세스 공유는 주지 않았다.
+- 발급과 갱신은 같은 이미지, 같은 토큰 경로(`/run/secrets/cloudflare.ini`), 같은 훅 경로(`/hooks/deploy-hook.sh`)를 써야 한다. 갱신 설정이 발급 때 그 경로들을 볼륨에 적어 두기 때문이고, `ComposeProdOverlayTest`가 지킨다.
+- **갱신 실패 알림**: `certbot renew`가 실패하면 디스코드로 `[환경] 인증서 갱신에 실패했다(certbot 종료 코드 N)`를 보낸다. 실패가 이어지면 12시간마다 반복된다. 컨테이너가 죽으면 이 알림도 없다.
+- **만료 임박 알림**: `blackbox_exporter`가 nginx가 실제로 내주는 인증서의 만료일을 1분마다 읽고, 남은 기간이 14일 미만이면 Grafana 규칙 `tls-cert-expiry`가 디스코드로 알린다. 갱신 컨테이너와 따로 두어서, 갱신이 조용히 멈춰도 알 수 있다. 지표가 아예 없어도(nginx나 blackbox가 안 돎) 알린다. 규칙이 하나 늘어 스모크의 `EXPECTED_ALERT_RULES`는 8이다.
+- 메모리 한도(`certbot`과 `certbot-renew` 256MiB, `blackbox` 64MiB)는 서버에서 재지 않은 값이다.
 
 ## 배포하기
 1. GitHub → Actions → **deploy** → Run workflow. Branch는 `main`이어야 한다(다른 브랜치는 두 잡이 건너뛰어진다).
@@ -215,7 +238,7 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 **첫 워크플로 실행은 실제 배포다.** 2026-11-29의 첫 실행은 막히지 않고 끝까지 진행됐다. ghcr 패키지를 서버가 로그인 없이 받을 수 있었기 때문이다(공개 여부는 GitHub의 Packages 화면에서 확인한다). 패키지가 비공개이면 서버의 `preflight`가 이미지 태그 확인에서 종료 코드 12로 막으므로, 그때는 두 패키지를 공개로 바꾼 뒤 같은 커밋 해시를 `tag`에 넣고 다시 실행한다(빌드는 건너뛰고 배포만 한다). 어느 쪽이든 서버 준비(사용자, Compose, `.env`, 배포 키)가 끝난 뒤에만 워크플로를 누른다.
 1. `preflight`의 모든 항목이 OK다.
 2. 배포 5분 안에 worker `/actuator/health`가 UP이고 Prometheus 타깃이 up이다.
-3. 엄격한 스모크가 통과한다. 자동 배포의 스모크는 기본 항목만 보므로 서버에서 한 번 직접 돌린다: `EXPECTED_ALERT_RULES=7 EXPECTED_PROFILE=prod ./ops/smoke.sh`
+3. 엄격한 스모크가 통과한다. 자동 배포의 스모크는 기본 항목만 보므로 서버에서 한 번 직접 돌린다: `EXPECTED_ALERT_RULES=8 EXPECTED_PROFILE=prod ./ops/smoke.sh`
 4. `backup` 서비스가 첫 백업을 만들었고 `restore-drill.sh`로 복원이 통과한다. **첫 배포 직후의 백업은 worker가 DB 스키마를 만들기 전에 떠서 테이블이 없을 수 있다.** 2026-11-29 첫 배포에서는 483바이트짜리 빈 덤프가 만들어졌고 리허설이 "백업에 테이블이 없다"로 거부했다. 지금은 그런 백업을 건너뛰므로(위 "서버 밖 백업") 백업 파일이 아직 없으면 다음 정기 백업(6시간 안)이나 `docker compose -p gyeongjung exec -T backup /ops/backup/backup.sh`로 만든 뒤 리허설한다(새 환경은 이 백업을 만들기 전에 5분 뒤 "백업 지표가 없습니다" 알림이 울리는 것이 정상이다). 리허설의 일회용 MySQL은 메모리를 약 640MB 쓴다(`drill-mysql`의 한도가 모자라면 서버에서 뜨지 않는다).
 5. `OFFSITE_URL`을 채우면 백업이 서버 밖에 복사되고, 버킷의 30일 삭제 규칙과 비공개 설정이 맞다.
 6. **일부러 실패시켜 확인한다**: 스모크가 실패하면 이전 이미지로 롤백된다, 배포 직전 백업이 실패하면 배포가 시작되지 않는다.

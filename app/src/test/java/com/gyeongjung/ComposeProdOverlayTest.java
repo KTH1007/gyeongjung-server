@@ -88,6 +88,184 @@ class ComposeProdOverlayTest {
     }
 
     @Test
+    void 인증서_볼륨에_쓸_수_있는_서비스는_발급과_갱신_certbot뿐이다() throws IOException, InterruptedException {
+        // given
+        Map<String, Map<String, Object>> services = services(effectiveProdConfig(""));
+
+        // when
+        List<String> writers = new ArrayList<>();
+        services.forEach((name, service) ->
+                volumes(service).stream()
+                        .filter(volume -> "tls-certs".equals(volume.get("source")))
+                        .filter(volume -> !Boolean.TRUE.equals(volume.get("read_only")))
+                        .forEach(volume -> writers.add(name)));
+
+        // then
+        assertThat(writers)
+                .as("tls-certs를 쓰기 가능으로 마운트한 서비스")
+                .containsExactlyInAnyOrder("certbot", "certbot-renew");
+    }
+
+    @Test
+    void Cloudflare_토큰_파일은_발급과_갱신_certbot만_읽기_전용으로_마운트한다()
+            throws IOException, InterruptedException {
+        // given
+        Map<String, Map<String, Object>> services = services(effectiveProdConfig(""));
+
+        // when
+        Map<String, Boolean> mounts = new LinkedHashMap<>();
+        services.forEach((name, service) ->
+                volumes(service).stream()
+                        .filter(volume ->
+                                "/run/secrets/cloudflare.ini".equals(volume.get("target")))
+                        .forEach(volume ->
+                                mounts.put(name, Boolean.TRUE.equals(volume.get("read_only")))));
+
+        // then: 공개 포트를 받는 nginx가 DNS를 바꿀 수 있는 토큰을 가지면 안 된다
+        assertThat(mounts)
+                .as("토큰 파일을 마운트한 서비스와 읽기 전용 여부")
+                .containsOnly(Map.entry("certbot", true), Map.entry("certbot-renew", true));
+    }
+
+    @Test
+    void letsencrypt_상태_볼륨은_발급과_갱신_certbot만_마운트한다() throws IOException, InterruptedException {
+        // given
+        Map<String, Map<String, Object>> services = services(effectiveProdConfig(""));
+
+        // when
+        List<String> users = new ArrayList<>();
+        services.forEach((name, service) ->
+                volumes(service).stream()
+                        .filter(volume -> "letsencrypt".equals(volume.get("source")))
+                        .forEach(volume -> users.add(name)));
+
+        // then: 계정 키와 갱신 설정이 들어 있다
+        assertThat(users).containsExactlyInAnyOrder("certbot", "certbot-renew");
+    }
+
+    @Test
+    void 어느_서비스도_도커_소켓을_마운트하지_않는다() throws IOException, InterruptedException {
+        // given
+        Map<String, Map<String, Object>> services = services(effectiveProdConfig(""));
+
+        // when
+        List<String> mounting = new ArrayList<>();
+        services.forEach((name, service) ->
+                volumes(service).stream()
+                        .filter(volume ->
+                                String.valueOf(volume.get("source")).contains("docker.sock"))
+                        .forEach(volume -> mounting.add(name)));
+
+        // then: 소켓을 받은 컨테이너는 서버 전체를 다룰 수 있다
+        assertThat(mounting).isEmpty();
+    }
+
+    @Test
+    void certbot_이미지는_버전_태그로_고정한다() throws IOException, InterruptedException {
+        // given
+        Map<String, Object> certbot = services(effectiveProdConfig("")).get("certbot");
+
+        // when
+        String image = String.valueOf(certbot == null ? null : certbot.get("image"));
+
+        // then
+        assertThat(image).matches("certbot/dns-cloudflare:v\\d+\\.\\d+\\.\\d+");
+    }
+
+    @Test
+    void 갱신_컨테이너는_서버_설정에서_항상_뜨고_발급_서비스는_필요할_때만_돈다() throws IOException, InterruptedException {
+        // given
+        Map<String, Map<String, Object>> services = services(effectiveProdConfig(""));
+
+        // when
+        Map<String, Object> renew = services.get("certbot-renew");
+        Map<String, Object> issue = services.get("certbot");
+
+        // then
+        assertThat(renew).as("certbot-renew 서비스").isNotNull();
+        assertThat(renew).doesNotContainKey("profiles").containsEntry("restart", "unless-stopped");
+        assertThat(issue.get("profiles")).isEqualTo(List.of("tls"));
+    }
+
+    @Test
+    void 발급_서비스는_인증서_점검_스크립트를_읽기_전용으로_마운트한다() throws IOException, InterruptedException {
+        // given
+        Map<String, Object> certbot = services(effectiveProdConfig("")).get("certbot");
+
+        // when
+        Map<String, Object> check =
+                volumes(certbot).stream()
+                        .filter(volume -> "/hooks/check-cert.sh".equals(volume.get("target")))
+                        .findFirst()
+                        .orElse(Map.of());
+
+        // then
+        assertThat(check).as("점검 스크립트 마운트").isNotEmpty();
+        assertThat(check).containsEntry("read_only", true);
+    }
+
+    @Test
+    void 갱신_컨테이너는_발급과_같은_이미지와_같은_경로를_쓴다() throws IOException, InterruptedException {
+        // given: 갱신 설정은 발급 때 certbot이 볼륨에 적어 둔다. 그 안의 훅과 토큰 파일 경로, 이미지 버전이 같아야 갱신이 된다
+        Map<String, Map<String, Object>> services = services(effectiveProdConfig(""));
+
+        // when
+        Map<String, Object> issue = services.get("certbot");
+        Map<String, Object> renew = services.get("certbot-renew");
+
+        // then
+        assertThat(renew).as("certbot-renew 서비스").isNotNull();
+        assertThat(renew.get("image")).isEqualTo(issue.get("image"));
+        for (String target :
+                List.of(
+                        "/run/secrets/cloudflare.ini",
+                        "/hooks/deploy-hook.sh",
+                        "/etc/letsencrypt",
+                        "/certs")) {
+            assertThat(targets(renew)).as("갱신 컨테이너의 마운트 대상").contains(target);
+            assertThat(targets(issue)).as("발급 서비스의 마운트 대상").contains(target);
+        }
+    }
+
+    @Test
+    void blackbox는_서버_설정에서_항상_뜨고_포트를_열지_않고_버전_태그로_고정한다() throws IOException, InterruptedException {
+        // given
+        Map<String, Object> blackbox = services(effectiveProdConfig("")).get("blackbox");
+
+        // when
+        Object image = blackbox == null ? null : blackbox.get("image");
+
+        // then
+        assertThat(blackbox).as("blackbox 서비스").isNotNull();
+        assertThat(blackbox)
+                .doesNotContainKey("profiles")
+                .containsEntry("restart", "unless-stopped");
+        assertThat(ports(blackbox)).isEmpty();
+        assertThat(String.valueOf(image)).matches("prom/blackbox-exporter:v\\d+\\.\\d+\\.\\d+");
+    }
+
+    @Test
+    void nginx는_인증서_파일이_바뀌면_재로드하는_감시_스크립트를_마운트한다() throws IOException, InterruptedException {
+        // given
+        Map<String, Object> nginx = services(effectiveProdConfig("")).get("nginx");
+
+        // when
+        Map<String, Object> watcher =
+                volumes(nginx).stream()
+                        .filter(volume ->
+                                "/docker-entrypoint.d/40-reload-on-cert-change.sh"
+                                        .equals(volume.get("target")))
+                        .findFirst()
+                        .orElse(Map.of());
+        Object environment = nginx.get("environment");
+
+        // then
+        assertThat(watcher).as("감시 스크립트 마운트").isNotEmpty();
+        assertThat(watcher).containsEntry("read_only", true);
+        assertThat(String.valueOf(environment)).contains("CERT_RELOAD_INTERVAL");
+    }
+
+    @Test
     void 서버가_공개하는_호스트_포트는_모두_사전_점검의_기본_포트에_들어_있다() throws IOException, InterruptedException {
         // given: 서버 .env는 Prometheus를 9091로 둔다(기본 9090은 같은 서버의 다른 서비스와 겹칠 수 있다)
         Map<String, Object> config = effectiveProdConfig("PROMETHEUS_HOST_PORT=9091\n");
@@ -336,7 +514,12 @@ class ComposeProdOverlayTest {
     // 환경 파일에 적은 이름과, 파일에 없어도 기본값 시험이 비어 있어야 하는 이름들이다.
     private static Set<String> valuesTheTestControls(Path envFile) throws IOException {
         Set<String> names =
-                new HashSet<>(Set.of("PROMETHEUS_HOST_PORT", "APP_IMAGE", "BACKUP_IMAGE"));
+                new HashSet<>(
+                        Set.of(
+                                "PROMETHEUS_HOST_PORT",
+                                "APP_IMAGE",
+                                "BACKUP_IMAGE",
+                                "CLOUDFLARE_CREDENTIALS_FILE"));
         for (String line : Files.readAllLines(envFile)) {
             if (line.contains("=")) {
                 names.add(line.substring(0, line.indexOf('=')));
@@ -371,6 +554,12 @@ class ComposeProdOverlayTest {
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> ports(Map<String, Object> service) {
         return (List<Map<String, Object>>) service.getOrDefault("ports", List.of());
+    }
+
+    private static List<String> targets(Map<String, Object> service) {
+        return volumes(service).stream()
+                .map(volume -> String.valueOf(volume.get("target")))
+                .toList();
     }
 
     @SuppressWarnings("unchecked")
