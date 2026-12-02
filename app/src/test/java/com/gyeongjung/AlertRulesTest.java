@@ -43,10 +43,12 @@ class AlertRulesTest {
 
         // then: Let's Encrypt는 만료 약 30일 전부터 갱신하므로 14일 미만이면 갱신이 2주 넘게 실패한 것이다.
         // 지표가 아예 없으면(nginx나 blackbox가 안 돎) 이 규칙이 유일한 안전망이라 알려야 한다. -9999는 "지표 없음" 표식이다.
+        // 식 전체를 비교한다. 일부만 보면 `- time()`을 빼거나 min을 max로 바꿔도 통과하는데, 남은 일수를 제대로 못 구하면
+        // 만료 임박을 못 잡는다(#64 리뷰).
         assertThat(query)
-                .contains("probe_ssl_earliest_cert_expiry{job=\"tls-expiry\"}")
-                .contains("/ 86400")
-                .contains("or on() vector(-9999)");
+                .isEqualTo(
+                        "(min(probe_ssl_earliest_cert_expiry{job=\"tls-expiry\"}) - time()) / 86400"
+                                + " or on() vector(-9999)");
         assertThat(evaluator).containsEntry("type", "lt").containsEntry("params", List.of(14));
         assertThat(rule).containsEntry("noDataState", "Alerting");
         assertThat(summary(rule)).contains("-9000");
@@ -64,10 +66,11 @@ class AlertRulesTest {
         // then: Cloudflare는 만료 약 30일 전부터 갱신을 시도하므로 10일 미만이면 갱신이 3주 가까이 실패한 것이다.
         // 서버 인증서 규칙과 다른 수집 작업(edge-tls-expiry)을 봐야 하고, 지표가 없어도(blackbox가 안 돌거나
         // 서버에서 공개 주소로 못 나감) 알려야 한다. -9999는 "지표 없음" 표식이다.
+        // 식 전체를 비교한다(위와 같은 이유, #64 리뷰). 수집 작업 이름(edge-tls-expiry)도 이 식에 들어 있다.
         assertThat(query)
-                .contains("probe_ssl_earliest_cert_expiry{job=\"edge-tls-expiry\"}")
-                .contains("/ 86400")
-                .contains("or on() vector(-9999)");
+                .isEqualTo(
+                        "(min(probe_ssl_earliest_cert_expiry{job=\"edge-tls-expiry\"}) - time()) / 86400"
+                                + " or on() vector(-9999)");
         assertThat(evaluator).containsEntry("type", "lt").containsEntry("params", List.of(10));
         assertThat(rule).containsEntry("noDataState", "Alerting");
         assertThat(summary(rule)).contains("-9000");
