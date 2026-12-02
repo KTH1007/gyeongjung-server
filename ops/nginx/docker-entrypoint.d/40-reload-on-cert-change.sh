@@ -4,7 +4,8 @@
 # 컨테이너끼리 프로세스나 Docker 소켓을 공유하지 않는다. 확인 주기는 CERT_RELOAD_INTERVAL(초, 기본 600)이다.
 set -eu
 
-certs=/etc/nginx/certs
+# CERT_DIR과 CERT_WATCH_PID_FILE은 시험에서만 쓴다(운영은 기본값).
+certs=${CERT_DIR:-/etc/nginx/certs}
 interval=${CERT_RELOAD_INTERVAL:-600}
 
 # 파일 이름이나 수정 시각이 아니라 내용으로 비교한다. 갱신이 임시 파일을 이름 바꾸기로 넣어도 같은 내용을 다시 써도 틀리지 않는다.
@@ -12,8 +13,11 @@ interval=${CERT_RELOAD_INTERVAL:-600}
 # 놓치는 쪽의 피해가 더 커서, 읽기 한 번을 더 쓰는 것으로 막아 둔다.
 signature() { cat "$certs/fullchain.pem" "$certs/privkey.pem" 2> /dev/null | sha256sum | cut -d' ' -f1; }
 
+# 기준 서명은 이 스크립트가 끝나기 전, 즉 nginx가 시작하기 전에 찍는다. 감시 안에서 찍으면 nginx가 옛 인증서를 읽은 뒤 갱신이 끝나고
+# 나서야 찍힐 수 있다. 그러면 새 인증서를 이미 반영된 것으로 착각해서 놓치고, 다음 갱신 때까지 nginx가 옛 인증서를 계속 쓴다.
+last=$(signature)
+
 watch() {
-    last=$(signature)
     warned=""
     while true; do
         sleep "$interval"
@@ -36,3 +40,4 @@ watch() {
 }
 
 watch &
+[ -z "${CERT_WATCH_PID_FILE:-}" ] || echo "$!" > "$CERT_WATCH_PID_FILE"

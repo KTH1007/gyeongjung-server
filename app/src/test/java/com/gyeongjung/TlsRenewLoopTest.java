@@ -216,18 +216,148 @@ class TlsRenewLoopTest {
         assertThat(Long.parseLong(matcher.group(1))).isEqualTo(12 * 60 * 60);
     }
 
+    // ---- 갱신은 됐는데 볼륨에 반영되지 않은 경우(배포 훅 실패) ----
+
+    @Test
+    void 갱신이_성공했어도_볼륨에_반영되지_않았으면_복사한다() throws Exception {
+        // given: 훅이 실패해서 볼륨에는 옛 인증서가 남았다
+        Path certs = certs("OLD-CHAIN", "OLD-KEY");
+        lineage("api.example.com", "NEW-CHAIN", "NEW-KEY");
+
+        // when
+        Result result = run(Map.of("RENEW_MAX_RUNS", "1"));
+
+        // then
+        assertThat(result.exitCode()).isZero();
+        assertThat(read(certs, "fullchain.pem")).isEqualTo("NEW-CHAIN");
+        assertThat(read(certs, "privkey.pem")).isEqualTo("NEW-KEY");
+        assertThat(posts).isEmpty();
+    }
+
+    @Test
+    void 볼륨의_인증서가_이미_최신이면_훅을_부르지_않는다() throws Exception {
+        // given
+        certs("NEW-CHAIN", "NEW-KEY");
+        lineage("api.example.com", "NEW-CHAIN", "NEW-KEY");
+        Path hook = countingHook(0);
+
+        // when
+        run(Map.of("RENEW_MAX_RUNS", "2", "DEPLOY_HOOK", hook.toString()));
+
+        // then
+        assertThat(Files.exists(temp.resolve("hook.log"))).as("훅 호출 기록").isFalse();
+    }
+
+    @Test
+    void 볼륨에_넣지_못하면_디스코드로_알리고_다음_주기에_다시_시도한다() throws Exception {
+        // given
+        certs("OLD-CHAIN", "OLD-KEY");
+        lineage("api.example.com", "NEW-CHAIN", "NEW-KEY");
+        Path hook = countingHook(1);
+
+        // when
+        Result result = run(Map.of("RENEW_MAX_RUNS", "2", "DEPLOY_HOOK", hook.toString()));
+
+        // then
+        assertThat(result.exitCode()).isZero();
+        assertThat(readLines(temp.resolve("hook.log"))).hasSize(2);
+        assertThat(posts).hasSize(2);
+        assertThat(posts.get(0).body()).contains("[prod]").contains("볼륨").contains("넣지 못했다");
+        assertThat(posts.get(0).body()).doesNotContain("/hook");
+    }
+
+    @Test
+    void 스테이징_인증서는_볼륨에_넣지_않는다() throws Exception {
+        // given
+        Path certs = certs("OLD-CHAIN", "OLD-KEY");
+        lineage("api.example.com-staging", "NEW-CHAIN", "NEW-KEY");
+        Path hook = countingHook(0);
+
+        // when
+        run(Map.of("RENEW_MAX_RUNS", "1", "DEPLOY_HOOK", hook.toString()));
+
+        // then
+        assertThat(Files.exists(temp.resolve("hook.log"))).isFalse();
+        assertThat(read(certs, "fullchain.pem")).isEqualTo("OLD-CHAIN");
+    }
+
+    @Test
+    void 인증서가_아직_없으면_복사도_알림도_하지_않는다() throws Exception {
+        // given: 첫 발급 전에는 갱신 컨테이너만 떠 있다
+        Path hook = countingHook(0);
+
+        // when
+        Result result = run(Map.of("RENEW_MAX_RUNS", "2", "DEPLOY_HOOK", hook.toString()));
+
+        // then
+        assertThat(result.exitCode()).isZero();
+        assertThat(Files.exists(temp.resolve("hook.log"))).isFalse();
+        assertThat(posts).isEmpty();
+    }
+
+    @Test
+    void certbot이_실패한_주기에도_볼륨에_반영되지_않은_인증서는_복사한다() throws Exception {
+        // given
+        Path certs = certs("OLD-CHAIN", "OLD-KEY");
+        lineage("api.example.com", "NEW-CHAIN", "NEW-KEY");
+
+        // when
+        run(Map.of("RENEW_MAX_RUNS", "1", "FAKE_CERTBOT_EXITS", "1"));
+
+        // then: 갱신 실패 알림은 가고, 이미 받아 둔 인증서는 볼륨에 들어간다
+        assertThat(posts).hasSize(1);
+        assertThat(posts.get(0).body()).contains("갱신에 실패했다");
+        assertThat(read(certs, "fullchain.pem")).isEqualTo("NEW-CHAIN");
+    }
+
     // ---- 도우미 ----
+
+    private Path certs(String chain, String key) throws IOException {
+        Path dir = Files.createDirectories(temp.resolve("certs"));
+        Files.writeString(dir.resolve("fullchain.pem"), chain);
+        Files.writeString(dir.resolve("privkey.pem"), key);
+        return dir;
+    }
+
+    // certbot이 만드는 모양: archive에 실제 파일, live에 그것을 가리키는 링크
+    private void lineage(String name, String chain, String key) throws IOException {
+        Path archive = Files.createDirectories(temp.resolve("letsencrypt/archive").resolve(name));
+        Path live = Files.createDirectories(temp.resolve("letsencrypt/live").resolve(name));
+        Files.writeString(archive.resolve("fullchain1.pem"), chain);
+        Files.writeString(archive.resolve("privkey1.pem"), key);
+        Files.createSymbolicLink(
+                live.resolve("fullchain.pem"),
+                Path.of("../../archive").resolve(name).resolve("fullchain1.pem"));
+        Files.createSymbolicLink(
+                live.resolve("privkey.pem"),
+                Path.of("../../archive").resolve(name).resolve("privkey1.pem"));
+    }
+
+    // 호출 기록만 남기고 정해진 종료 코드로 끝나는 가짜 훅
+    private Path countingHook(int exitCode) throws IOException {
+        Path hook = temp.resolve("hook.sh");
+        Files.writeString(
+                hook,
+                "#!/bin/sh\necho \"$RENEWED_LINEAGE\" >> \""
+                        + temp.resolve("hook.log")
+                        + "\"\nexit "
+                        + exitCode
+                        + "\n");
+        return hook;
+    }
+
+    private static String read(Path dir, String name) throws IOException {
+        return Files.readString(dir.resolve(name));
+    }
 
     private Result run(Map<String, String> overrides) throws IOException, InterruptedException {
         Map<String, String> withDefaults =
                 new java.util.HashMap<>(Map.of("RENEW_INTERVAL_SECONDS", "0"));
         withDefaults.putAll(overrides);
-        Process process = builder(withDefaults).start();
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(process.waitFor(60, TimeUnit.SECONDS))
-                .as("renew-loop.sh가 60초 안에 끝나야 한다")
-                .isTrue();
-        return new Result(process.exitValue(), output, readLines(temp.resolve("state/calls.log")));
+        // 출력을 파이프로 읽으면 루프가 끝나지 않는 회귀에서 시험도 끝나지 않는다. 파일로 받고 제한 시간 뒤에는 자손까지 정리한다.
+        ProcessOutput run = ProcessOutput.run(builder(withDefaults), 60);
+        assertThat(run.finished()).as("renew-loop.sh가 60초 안에 끝나야 한다").isTrue();
+        return new Result(run.exitCode(), run.output(), readLines(temp.resolve("state/calls.log")));
     }
 
     private ProcessBuilder builder(Map<String, String> overrides) throws IOException {
@@ -244,21 +374,31 @@ class TlsRenewLoopTest {
                                 "sh",
                                 RepositoryFiles.root().resolve("ops/tls/renew-loop.sh").toString())
                         .redirectErrorStream(true);
-        Map<String, String> env = builder.environment();
+        configure(builder.environment(), bin, state);
+        builder.environment().putAll(overrides);
+        return builder;
+    }
+
+    private void configure(Map<String, String> env, Path bin, Path state) {
+        // 개발자의 셸에 설정된 값이 시험 결과를 바꾸지 않게 지운다.
         env.keySet()
                 .removeIf(name ->
                         name.startsWith("RENEW_")
                                 || name.startsWith("FAKE_")
                                 || "DISCORD_WEBHOOK_URL".equals(name)
-                                || "ENVIRONMENT_NAME".equals(name));
+                                || "ENVIRONMENT_NAME".equals(name)
+                                || "LETSENCRYPT_DIR".equals(name)
+                                || "CERTS_DIR".equals(name)
+                                || "DEPLOY_HOOK".equals(name));
         env.put("PATH", bin + File.pathSeparator + System.getenv("PATH"));
         env.put("FAKE_STATE", state.toString());
         env.put("ENVIRONMENT_NAME", "prod");
+        env.put("LETSENCRYPT_DIR", temp.resolve("letsencrypt").toString());
+        env.put("CERTS_DIR", temp.resolve("certs").toString());
+        env.put("DEPLOY_HOOK", RepositoryFiles.root().resolve("ops/tls/deploy-hook.sh").toString());
         env.put(
                 "DISCORD_WEBHOOK_URL",
                 "http://127.0.0.1:" + receiver.getAddress().getPort() + "/hook");
-        env.putAll(overrides);
-        return builder;
     }
 
     private void startReceiver() throws IOException {
