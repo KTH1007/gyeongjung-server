@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 서버에서 배포 전에 돌리는 읽기 전용 사전 점검. 아무것도 바꾸지 않고, 하나가 실패해도 끝까지 점검해서 모두 보여준다.
 # 사용법: IMAGE_REGISTRY=ghcr.io/<소유자> ops/preflight.sh [태그]
-# 환경변수: PREFLIGHT_PORTS(기본 "8088 9091 3000"), MIN_FREE_DISK_GB(기본 8), MIN_FREE_MEMORY_MB(기본 4096),
+# 환경변수: PREFLIGHT_PORTS(기본 "8088 9091 3000 8443"), MIN_FREE_DISK_GB(기본 8), MIN_FREE_MEMORY_MB(기본 4096),
 #           NEIGHBOR_HEALTH_URL(같은 서버의 다른 서비스 건강 확인 주소, 없으면 ENV_FILE에서 읽는다), ENV_FILE(기본 .env), MEMINFO_FILE(기본 /proc/meminfo)
 # 종료 코드: 0 모두 통과, 1 하나라도 실패, 2 입력 오류
 set -uo pipefail
@@ -14,7 +14,7 @@ if [ -n "$tag" ] && ! [[ $tag =~ ^[0-9a-f]{7,40}$ ]]; then
     exit 2
 fi
 
-ports=${PREFLIGHT_PORTS:-"8088 9091 3000"}
+ports=${PREFLIGHT_PORTS:-"8088 9091 3000 8443"}
 min_disk_gb=${MIN_FREE_DISK_GB:-8}
 min_memory_mb=${MIN_FREE_MEMORY_MB:-4096}
 env_file=${ENV_FILE:-.env}

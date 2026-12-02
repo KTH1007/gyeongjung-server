@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # nginx 앞단 시험. 가짜 api 2개를 띄워서 라운드로빈, 장애 대응, 오류 응답, 헤더 전달, 실제 IP 복원,
-# 쓰기 요청 속도 제한, 동시 연결 제한, 한도 설정(환경변수)을 확인한다.
+# 쓰기 요청 속도 제한, 동시 연결 제한, 한도 설정(환경변수), TLS(443), 인증서 교체, /actuator 차단을 확인한다.
+# 방문자 IP가 필요한 시험은 Cloudflare 대역 안의 주소를 가진 컨테이너(edge-client)가 보낸다. nginx의 신뢰 설정은 운영 그대로다.
 # 하나라도 실패하면 종료 코드 1로 끝난다. KEEP=1이면 끝난 뒤에도 컨테이너를 남긴다.
 set -uo pipefail
 
@@ -11,6 +12,15 @@ export DB_USERNAME=${DB_USERNAME:-test} DB_PASSWORD=${DB_PASSWORD:-test} GRAFANA
 # 개발 스택(mysql 등)과 같은 프로젝트면 끝날 때 down이 개발 환경까지 내리므로 시험 전용 프로젝트 이름을 쓴다.
 DC="docker compose -p gyeongjung-nginx-test -f docker-compose.yml -f docker-compose.nginx-test.yml --profile proxy"
 URL=http://127.0.0.1:8088
+# Cloudflare 자리의 컨테이너에서 nginx 서비스 이름으로 보낸다.
+EURL=http://nginx
+# TLS는 이 컴퓨터에서만 닿는 127.0.0.1:8443(시험용 compose가 연다)으로 접속하고, 시험용 도메인 이름으로 인증서 이름까지 확인한다.
+SNAME=api.gyeongjung.test
+SPORT=8443
+# 시험이 매번 새 인증서를 만든다(유효 기간 2일, 저장소에 올리지 않는 폴더).
+export TEST_CERT_DIR=${TEST_CERT_DIR:-./ops/nginx/test/certs}
+CERT_DIR=$TEST_CERT_DIR
+bash ops/nginx/test/make-test-cert.sh "$CERT_DIR" "$SNAME" || { echo "시험용 인증서를 만들지 못했다(호스트에 openssl 3이 필요하다)"; exit 1; }
 # 한도는 운영 기본값(쓰기 초당 5건·burst 20, IP당 동시 30개, 전체 400개)보다 작게 줘서 시험이 짧게 끝나게 하고,
 # 환경변수로 값이 바뀌는 것까지 함께 확인한다.
 export LIMIT_WRITE_RATE=2 LIMIT_WRITE_BURST=5 LIMIT_CONN_PER_IP=3 LIMIT_CONN_TOTAL=5
@@ -33,21 +43,42 @@ log_line() {
     done
 }
 header() { tr -d '\r' < "$1" | awk -F': ' -v k="$2" 'tolower($1)==k{print $2}'; }
-# IP를 정해서 요청한다. 시험 nginx는 사설 대역을 믿으므로 CF-Connecting-IP가 클라이언트 IP가 된다.
-req() { curl -s -m 10 -o /dev/null -w '%{http_code}' -X "$2" -H "CF-Connecting-IP: $1" "$URL${3:-/}"; }
+ec() { $DC exec -T edge-client curl "$@"; }
+# 방문자 IP를 정해서 Cloudflare 대역의 주소에서 요청한다. 믿는 주소에서 왔으므로 CF-Connecting-IP가 클라이언트 IP가 된다.
+req() { ec -s -m 10 -o /dev/null -w '%{http_code}' -X "$2" -H "CF-Connecting-IP: $1" "$EURL${3:-/}"; }
+# 같은 방식으로 요청해 응답 헤더를 $1 파일에, 본문을 $2 파일에 저장하고 상태 코드를 출력한다. 사용: tfull 헤더파일 본문파일 방문자IP 메서드 [경로]
+tfull() {
+    local raw; raw=$(mktemp); : > "$2"
+    ec -s -m 10 -i -X "$4" -H "CF-Connecting-IP: $3" "$EURL${5:-/}" > "$raw"
+    awk -v h="$1" -v b="$2" 'BEGIN{inb=0} !inb{print > h; if ($0 ~ /^\r?$/) inb=1; next} {print > b}' "$raw"
+    awk 'NR==1{print $2}' "$1"
+    rm -f "$raw"
+}
 # 같은 IP로 연달아 보내고 상태 코드를 한 줄에 하나씩 낸다. 사용: burst IP 메서드 횟수 [경로]
-burst() { for _ in $(seq 1 "$3"); do req "$1" "$2" "${4:-/}"; echo; done; }
+# 요청마다 docker exec를 하면 느려서 속도 제한 시험의 간격이 달라지므로 컨테이너 안에서 반복한다.
+burst() { $DC exec -T edge-client sh -c "for _ in \$(seq 1 $3); do curl -s -m 10 -o /dev/null -w '%{http_code}\n' -X $2 -H 'CF-Connecting-IP: $1' $EURL${4:-/}; done"; }
 count() { grep -c "^$1\$" || true; }
 # IP의 요청 n개를 /slow로 보내 처리 중인 채로 붙잡는다 (가짜 api가 25초쯤 걸려서 응답한다)
-hold() { for _ in $(seq 1 "$2"); do curl -s -m 40 -o /dev/null -H "CF-Connecting-IP: $1" "$URL/slow" & HOLD_PIDS="$HOLD_PIDS $!"; done; }
-release() { [ -n "$HOLD_PIDS" ] && kill $HOLD_PIDS 2>/dev/null; wait 2>/dev/null; HOLD_PIDS=""; }
+HOLD_COUNT=0
+hold() {
+    for _ in $(seq 1 "$2"); do ec -s -m 40 -o /dev/null -H "CF-Connecting-IP: $1" "$EURL/slow" & HOLD_PIDS="$HOLD_PIDS $!"; HOLD_COUNT=$((HOLD_COUNT + 1)); done
+    # 붙잡는 연결이 모두 nginx에 닿은 뒤에 돌아온다. docker exec는 시작이 느려서 기다리지 않으면 뒤따르는 요청과 겹치고,
+    # 그러면 붙잡으려던 요청이 먼저 한도에 걸려 거절돼 한도를 채우지 못한다.
+    for _ in $(seq 1 40); do
+        [ "$($DC exec -T edge-client sh -c 'netstat -tn 2>/dev/null | grep -c ESTABLISHED')" -ge "$HOLD_COUNT" ] && break
+        sleep 0.25
+    done
+    sleep 0.3
+}
+# 호스트의 docker exec를 죽여도 컨테이너 안의 curl은 남으므로 컨테이너 안에서도 끝낸다.
+release() { [ -n "$HOLD_PIDS" ] && { kill $HOLD_PIDS 2>/dev/null; $DC exec -T edge-client pkill -x curl >/dev/null 2>&1; }; wait 2>/dev/null; HOLD_PIDS=""; HOLD_COUNT=0; }
 # 응답 헤더 파일($1)과 본문 파일($2)이 problem+json이고 status($3)와 code($4)가 기대와 같은지 본다
 is_problem() { header "$1" content-type | grep -q '^application/problem+json' && python3 -c "import json; d=json.load(open('$2')); assert d['status']==$3 and d['code']=='$4'" 2>/dev/null; }
 # 상태 코드가 $4가 될 때까지 최대 5초 기다린다. 붙잡은 요청이 자리 잡는 시간을 주려는 것이다
 wait_for_status() { local code=000; for _ in $(seq 1 10); do code=$(req "$1" "$2" "$3"); [ "$code" = "$4" ] && break; sleep 0.5; done; echo "$code"; }
 
 echo "[0] 기동"
-$DC up -d nginx api >/dev/null 2>&1 || fail "compose가 뜨지 않는다"
+$DC up -d nginx api edge-client >/dev/null 2>&1 || fail "compose가 뜨지 않는다"
 for _ in $(seq 1 30); do
     [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "$URL/healthz")" = 200 ] && break
     sleep 1
@@ -85,16 +116,17 @@ if echo "$resp" | grep -q 'xff=[0-9a-f:.]' && ! echo "$resp" | grep -q 'xff=6.6.
 if echo "$resp" | grep -q 'xfp=http host=127.0.0.1:8088'; then pass "X-Forwarded-Proto와 Host 전달"; else fail "X-Forwarded-Proto 또는 Host가 다르다: $resp"; fi
 rm -f "$hdr"
 
-echo "[4] 실제 IP 복원"
-hdr=$(mktemp)
-resp=$(curl -s -m 10 -D "$hdr" -H "CF-Connecting-IP: 203.0.113.7" "$URL/")
+echo "[4] 실제 IP 복원 (Cloudflare 대역 안의 주소에서 온 요청)"
+hdr=$(mktemp); out=$(mktemp)
+tfull "$hdr" "$out" 203.0.113.7 GET / >/dev/null
+resp=$(cat "$out")
 rid=$(header "$hdr" x-request-id)
 line=$(log_line "$rid")
 if echo "$line" | grep -q 'ip=203.0.113.7 '; then pass "접근 로그에 CF-Connecting-IP 값이 남는다"; else fail "접근 로그에 복원된 IP가 없다: $line"; fi
 if echo "$resp" | grep -q 'xff=203.0.113.7 '; then pass "api에는 복원된 IP가 X-Forwarded-For로 간다"; else fail "api가 받은 X-Forwarded-For가 다르다: $resp"; fi
 if echo "$line" | grep -Eq 'rid=[0-9a-f]{32} .* 200 rt=[0-9.]+ urt=[0-9.]+'; then pass "접근 로그에 상태, 처리 시간, 업스트림 응답 시간이 있다"; else fail "접근 로그 형식이 다르다: $line"; fi
-rm -f "$hdr"
-# 시험에서는 사설 대역을 더 믿게 했으므로, 운영 설정이 Cloudflare 대역만 믿는지는 파일을 목록과 정확히 비교해서 확인한다.
+rm -f "$hdr" "$out"
+# 운영 설정이 Cloudflare 대역만 믿는지는 파일을 목록과 정확히 비교해서도 확인한다(위 시험은 대역 안의 주소 하나만 본다).
 # 대역을 갱신할 때는 nginx.conf와 이 목록을 같이 고친다. 출처: https://www.cloudflare.com/ips-v4/ , https://www.cloudflare.com/ips-v6/
 expected_trust="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
 actual_sorted=$(grep -E '^\s*set_real_ip_from' ops/nginx/nginx.conf 2>/dev/null | awk '{print $2}' | tr -d ';' | sort)
@@ -113,6 +145,20 @@ id_list=$($DC ps -q api 2>/dev/null)
 id1=$(echo "$id_list" | sed -n 1p)
 id2=$(echo "$id_list" | sed -n 2p)
 if [ -z "$id1" ] || [ -z "$id2" ]; then fail "api 인스턴스가 2개가 아니다"; fi
+
+echo "[4c] 믿지 않는 경로는 CF-Connecting-IP를 무시한다 (헤더 위조)"
+forged=198.51.100.66
+# 게시된 포트(127.0.0.1:8088)로 들어온 요청: 운영자가 SSH 터널로 들어오는 경로다.
+hdr=$(mktemp)
+curl -s -m 10 -D "$hdr" -o /dev/null -H "CF-Connecting-IP: $forged" "$URL/"
+rid=$(header "$hdr" x-request-id)
+line=""; [ -n "$rid" ] && line=$(log_line "$rid")
+if [ -n "$line" ] && ! echo "$line" | grep -q "ip=$forged "; then pass "게시된 포트로 온 위조 헤더는 무시된다 ($(echo "$line" | grep -o 'ip=[^ ]*'))"; else fail "게시된 포트로 온 위조 헤더가 방문자 IP가 됐거나 로그를 못 찾았다: ${line:-없음}"; fi
+# 같은 compose 네트워크(default)의 다른 컨테이너: Cloudflare 대역이 아니다.
+rid=$(docker exec "$id1" wget -S -O /dev/null --header "CF-Connecting-IP: $forged" http://nginx/ 2>&1 | tr -d '\r' | awk 'tolower($1)=="x-request-id:"{print $2}')
+line=""; [ -n "$rid" ] && line=$(log_line "$rid")
+if [ -n "$line" ] && ! echo "$line" | grep -q "ip=$forged "; then pass "같은 compose 네트워크의 다른 컨테이너가 보낸 위조 헤더는 무시된다 ($(echo "$line" | grep -o 'ip=[^ ]*'))"; else fail "다른 컨테이너가 보낸 위조 헤더가 방문자 IP가 됐거나 로그를 못 찾았다: ${line:-없음}"; fi
+rm -f "$hdr"
 
 echo "[5] 응답이 멈춘 api (연결은 받지만 응답을 안 줄 때)"
 # pause하면 프로세스가 얼어서 연결은 커널이 받아 주지만 응답은 오지 않는다. 연결 시간 초과가 아니라 읽기 시간 초과가 걸리는 경우다.
@@ -164,7 +210,7 @@ ok=$(echo "$codes" | count 200); limited=$(echo "$codes" | count 429)
 if [ "$ok" -ge 5 ] && [ "$ok" -le 8 ] && [ $((ok + limited)) -eq 12 ]; then pass "POST 12번 중 ${ok}번 통과, ${limited}번 429"; else fail "POST 12번의 결과가 이상하다: $(echo "$codes" | sort | uniq -c | tr -s ' \n' ' ')"; fi
 hdr=$(mktemp); out=$(mktemp); code=000
 for _ in $(seq 1 10); do
-    code=$(curl -s -m 10 -D "$hdr" -o "$out" -w '%{http_code}' -X POST -H "CF-Connecting-IP: $ip" "$URL/")
+    code=$(tfull "$hdr" "$out" "$ip" POST /)
     [ "$code" = 429 ] && break
 done
 if [ "$code" != 429 ]; then
@@ -192,7 +238,7 @@ echo "[10] 동시 연결 제한 (IP당 ${LIMIT_CONN_PER_IP}개, 서버 전체 ${
 hold 203.0.113.40 3
 if [ "$(wait_for_status 203.0.113.40 GET / 503)" = 503 ]; then pass "IP당 한도(${LIMIT_CONN_PER_IP})를 채운 IP의 다음 요청은 503"; else fail "처리 중 요청이 한도만큼 쌓여도 503이 나지 않는다"; fi
 hdr=$(mktemp); out=$(mktemp)
-curl -s -m 10 -D "$hdr" -o "$out" -X GET -H "CF-Connecting-IP: 203.0.113.40" "$URL/" >/dev/null
+tfull "$hdr" "$out" 203.0.113.40 GET / >/dev/null
 if is_problem "$hdr" "$out" 503 SERVICE_UNAVAILABLE; then pass "503 본문이 problem+json이고 code=SERVICE_UNAVAILABLE"; else fail "503 본문 형식이 틀리다: $(cat "$out")"; fi
 rm -f "$hdr" "$out"
 if [ "$(req 203.0.113.41 GET /)" = 200 ]; then pass "다른 IP는 영향받지 않는다"; else fail "한 IP의 연결 때문에 다른 IP도 막혔다"; fi
@@ -213,6 +259,92 @@ for pair in LIMIT_WRITE_RATE=5 LIMIT_WRITE_BURST=20 LIMIT_CONN_PER_IP=30 LIMIT_C
 done
 # 값이 틀렸을 때 한도 없이 조용히 뜨면 과부하 방어가 꺼진 줄 모르고 운영한다
 if $DC run --rm -T -e LIMIT_WRITE_RATE=abc nginx nginx -t >/dev/null 2>&1; then fail "잘못된 값(abc)인데 nginx가 설정을 받아들였다"; else pass "잘못된 값이면 nginx 설정 검사가 실패한다"; fi
+
+echo "[12] TLS (nginx 443, 시험용 인증서)"
+# openssl s_client로 협상 결과를 읽는다. 실패하면 "(NONE) (NONE)"이 나오고 응답이 아예 없으면 빈 값이다.
+negotiated() { echo | openssl s_client -connect "127.0.0.1:$SPORT" -servername "$SNAME" "$@" 2> /dev/null | sed -n 's/^New, \([^,]*\), Cipher is \(.*\)$/\1 \2/p' | head -1; }
+tls_curl() { curl -s -m 10 --resolve "$SNAME:$SPORT:127.0.0.1" --cacert "$CERT_DIR/fullchain.pem" "$@"; }
+fingerprint_file() { openssl x509 -in "$1" -noout -fingerprint -sha256 2> /dev/null | cut -d= -f2; }
+fingerprint_served() { echo | openssl s_client -connect "127.0.0.1:$SPORT" -servername "$SNAME" 2> /dev/null | openssl x509 -noout -fingerprint -sha256 2> /dev/null | cut -d= -f2; }
+# nginx가 실제로 읽는 설정(conf.d 포함)에서 지시어의 값을 모은다
+directive() { $DC exec -T nginx nginx -T 2> /dev/null | awk -v d="$1" '$1==d {$1=""; gsub(/;/, ""); sub(/^ /, ""); print}' | sort -u; }
+
+p12=$(negotiated -tls1_2); p13=$(negotiated -tls1_3)
+if [[ "$p12" == TLSv1.2* ]]; then pass "TLS 1.2로 접속된다 ($p12)"; else fail "TLS 1.2로 접속되지 않는다: ${p12:-응답 없음}"; fi
+if [[ "$p13" == TLSv1.3* ]]; then pass "TLS 1.3으로 접속된다 ($p13)"; else fail "TLS 1.3으로 접속되지 않는다: ${p13:-응답 없음}"; fi
+# TLS 1.1을 거절하는지는 같은 클라이언트가 1.2로는 접속된다는 것(위 결과)과 함께 봐야 한다. 클라이언트가 못 해서 실패한 것과 구별하려는 것이다.
+if ! openssl s_client -help 2>&1 | grep -q -- '-tls1_1'; then
+    fail "호스트 openssl이 -tls1_1을 지원하지 않아 TLS 1.1 거절을 시험할 수 없다"
+else
+    p11=$(negotiated -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0')
+    if [[ "$p12" == TLSv1.2* ]] && { [ -z "$p11" ] || [[ "$p11" == "(NONE)"* ]]; }; then pass "TLS 1.1은 거절하고 TLS 1.2는 받는다"; else fail "TLS 1.1 거절을 확인하지 못했다 (1.2: ${p12:-없음}, 1.1: ${p11:-응답 없음})"; fi
+fi
+protocols=$(directive ssl_protocols)
+if [ "$protocols" = "TLSv1.2 TLSv1.3" ]; then pass "설정의 ssl_protocols는 TLSv1.2 TLSv1.3 하나뿐이다"; else fail "설정의 ssl_protocols가 다르다: ${protocols:-없음}"; fi
+# Mozilla 서버 설정 가이드 6.0의 intermediate: TLS 1.2 이상, 암호군은 ECDHE 6개(DHE는 목록에서 빠졌다)
+strong=$(negotiated -tls1_2 -cipher ECDHE-RSA-AES128-GCM-SHA256); weak=$(negotiated -tls1_2 -cipher 'AES128-SHA:@SECLEVEL=0')
+if [[ "$strong" == TLSv1.2* ]] && { [ -z "$weak" ] || [[ "$weak" == "(NONE)"* ]]; }; then pass "ECDHE-GCM 암호군은 받고 약한 암호군(AES128-SHA)은 거절한다"; else fail "암호군 정책이 다르다 (강: ${strong:-없음}, 약: ${weak:-응답 없음})"; fi
+ciphers=$(directive ssl_ciphers)
+expected_ciphers="ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305"
+if [ "$ciphers" = "$expected_ciphers" ]; then pass "설정의 ssl_ciphers는 Mozilla intermediate(가이드 6.0)와 같다"; else fail "설정의 ssl_ciphers가 다르다: ${ciphers:-없음}"; fi
+# 암호군은 접속하는 쪽이 고른다(ssl_prefer_server_ciphers off). 서버 목록에서는 AES128이 AES256보다 앞이라, 서버 우선이 켜져 있으면 접속하는 쪽이 AES256을 먼저 불러도 AES128이 선택된다.
+pref=$(negotiated -tls1_2 -cipher 'ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256')
+if [ "$pref" = "TLSv1.2 ECDHE-RSA-AES256-GCM-SHA384" ]; then pass "접속하는 쪽이 먼저 부른 암호군이 선택된다 (서버 우선 꺼짐)"; else fail "접속하는 쪽의 우선순위가 지켜지지 않는다: ${pref:-응답 없음}"; fi
+# 세션 티켓은 발급하지 않는다(ssl_session_tickets off). 접속이 됐는지($p12)를 함께 봐서 연결 실패를 "티켓 없음"으로 착각하지 않는다.
+tickets=$(echo | openssl s_client -connect "127.0.0.1:$SPORT" -servername "$SNAME" -tls1_2 2> /dev/null | grep -c 'TLS session ticket' || true)
+if [[ "$p12" == TLSv1.2* ]] && [ "$tickets" = 0 ]; then pass "세션 티켓을 발급하지 않는다"; else fail "세션 티켓이 발급되거나 접속이 안 된다 (티켓 표시 ${tickets}줄, 접속: ${p12:-없음})"; fi
+# 티켓이 없어도 서버의 세션 캐시로 재접속이 이어진다(ssl_session_cache). -reconnect는 같은 세션으로 5번 다시 접속한다. TLS 1.2만 시험한다.
+reused=$(echo | openssl s_client -connect "127.0.0.1:$SPORT" -servername "$SNAME" -tls1_2 -reconnect 2> /dev/null | grep -c '^Reused, TLSv1.2' || true)
+if [ "$reused" = 5 ]; then pass "세션 캐시로 TLS 1.2 재접속 5번이 모두 이어진다"; else fail "세션 재접속이 이어지지 않는다 (${reused}/5)"; fi
+# 유지 시간은 기다려서 확인할 수 없으므로 설정 값만 본다.
+sess_timeout=$(directive ssl_session_timeout)
+if [ "$sess_timeout" = "1d" ]; then pass "설정의 ssl_session_timeout은 1d다"; else fail "설정의 ssl_session_timeout이 다르다: ${sess_timeout:-없음}"; fi
+code=$(tls_curl -o /dev/null -w '%{http_code}' "https://$SNAME:$SPORT/healthz")
+body=$(tls_curl "https://$SNAME:$SPORT/")
+if [ "$code" = 200 ]; then pass "HTTPS로 /healthz가 200이다 (인증서 이름 검증까지 통과)"; else fail "HTTPS /healthz가 200이 아니다: ${code:-연결 실패}"; fi
+if echo "$body" | grep -q 'xfp=https'; then pass "HTTPS로 온 요청은 api에 X-Forwarded-Proto=https로 전달된다"; else fail "HTTPS 요청이 api에 https로 전달되지 않았다: ${body:-응답 없음}"; fi
+served=$(fingerprint_served)
+if [ -n "$served" ] && [ "$served" = "$(fingerprint_file "$CERT_DIR/fullchain.pem")" ]; then pass "nginx가 내주는 인증서는 마운트한 시험용 인증서다"; else fail "nginx가 내주는 인증서가 마운트한 인증서와 다르다 (내준 것: ${served:-없음})"; fi
+resp=$(ec -s -m 10 --cacert /certs/fullchain.pem -H "CF-Connecting-IP: 203.0.113.77" "https://$SNAME/")
+if echo "$resp" | grep -q 'xff=203.0.113.77 '; then pass "Cloudflare 대역에서 HTTPS로 온 요청도 방문자 IP가 복원된다"; else fail "HTTPS로 온 요청의 방문자 IP가 복원되지 않았다: ${resp:-응답 없음}"; fi
+
+echo "[13] 인증서 교체 (갱신 뒤 nginx 재로드)"
+old_fp=$(fingerprint_served)
+newdir=$(mktemp -d); bash ops/nginx/test/make-test-cert.sh "$newdir" "$SNAME"
+cp "$newdir/fullchain.pem" "$CERT_DIR/fullchain.pem"; cp "$newdir/privkey.pem" "$CERT_DIR/privkey.pem"
+$DC exec -T nginx nginx -s reload > /dev/null 2>&1
+sleep 1
+new_fp=$(fingerprint_served)
+if [ -n "$old_fp" ] && [ "$new_fp" = "$(fingerprint_file "$newdir/fullchain.pem")" ] && [ "$new_fp" != "$old_fp" ]; then pass "인증서 파일을 바꾸고 nginx를 재로드하면 새 인증서를 내준다"; else fail "재로드 뒤에도 새 인증서가 아니다 (이전: ${old_fp:-없음}, 이후: ${new_fp:-없음})"; fi
+rm -rf "$newdir"
+
+echo "[14] 인증서가 없거나 틀리면 설정 검사가 실패한다 (조용히 평문으로만 뜨지 않는다)"
+keep=$(mktemp -d); cp "$CERT_DIR/fullchain.pem" "$CERT_DIR/privkey.pem" "$keep"/
+other=$(mktemp -d); bash ops/nginx/test/make-test-cert.sh "$other" "$SNAME"
+nginx_t() { $DC exec -T nginx nginx -t > /dev/null 2>&1; }
+rm -f "$CERT_DIR/fullchain.pem" "$CERT_DIR/privkey.pem"
+if nginx_t; then fail "인증서 파일이 없는데 nginx 설정 검사가 통과한다"; else pass "인증서 파일이 없으면 nginx 설정 검사가 실패한다"; fi
+echo garbage > "$CERT_DIR/fullchain.pem"; echo garbage > "$CERT_DIR/privkey.pem"
+if nginx_t; then fail "깨진 인증서인데 nginx 설정 검사가 통과한다"; else pass "깨진 인증서면 nginx 설정 검사가 실패한다"; fi
+cp "$keep/fullchain.pem" "$CERT_DIR/fullchain.pem"; cp "$other/privkey.pem" "$CERT_DIR/privkey.pem"
+if nginx_t; then fail "인증서와 키가 서로 맞지 않는데 nginx 설정 검사가 통과한다"; else pass "인증서와 키가 서로 맞지 않으면 nginx 설정 검사가 실패한다"; fi
+cp "$keep/fullchain.pem" "$keep/privkey.pem" "$CERT_DIR"/
+if nginx_t; then pass "원래 인증서로 되돌리면 설정 검사가 통과한다"; else fail "원래 인증서로 되돌렸는데 설정 검사가 실패한다"; fi
+rm -rf "$keep" "$other"
+
+echo "[15] /actuator는 공개 포트로 나가지 않는다 (깊이 있는 방어)"
+bad=""
+for path in /actuator /actuator/ /actuator/health /actuator/prometheus /actuator/health/liveness //actuator/health /%61ctuator/health; do
+    c=$(ec -s -m 10 -o /dev/null -w '%{http_code}' "$EURL$path")
+    [ "$c" = 404 ] || bad="$bad ${path}(${c})"
+done
+if [ -z "$bad" ]; then pass "/actuator 계열 경로 7개가 모두 404다 (이중 슬래시와 %61 우회 포함)"; else fail "404가 아닌 경로:$bad"; fi
+hdr=$(mktemp); out=$(mktemp)
+tfull "$hdr" "$out" 203.0.113.80 GET /actuator/prometheus > /dev/null
+if is_problem "$hdr" "$out" 404 NOT_FOUND; then pass "/actuator의 404 본문이 problem+json이고 code=NOT_FOUND다"; else fail "/actuator의 404 본문 형식이 틀리다: $(cat "$out")"; fi
+rm -f "$hdr" "$out"
+if [ "$(ec -s -m 10 -o /dev/null -w '%{http_code}' "$EURL/healthz")" = 200 ]; then pass "막은 뒤에도 /healthz는 200이다"; else fail "/healthz가 200이 아니다"; fi
+if ec -s -m 10 "$EURL/actuator-like-path" | grep -q 'stub='; then pass "다른 경로는 지금처럼 api로 전달된다"; else fail "다른 경로가 api로 전달되지 않는다"; fi
 
 if [ "$failures" -eq 0 ]; then
     echo "nginx 시험 통과"
