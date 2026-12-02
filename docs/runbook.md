@@ -79,13 +79,18 @@
   docker compose -p gyeongjung exec nginx wget -q -O - 'http://blackbox:9115/probe?module=tls_expiry&target=https://nginx:443/healthz' | grep -E 'probe_success|probe_ssl_earliest_cert_expiry'
   ```
   마지막 줄의 만료일은 epoch 초이고, `probe_success`가 1이면 nginx의 HTTPS가 응답한다는 뜻이다.
-- **조치**: 컨테이너가 죽었으면 `docker compose -p gyeongjung up -d certbot-renew`. 로그에서 갱신이 실패하는 원인(아래 "인증서 갱신에 실패했다")을 고친 뒤 `docker compose -p gyeongjung exec certbot-renew certbot renew`로 직접 갱신한다. 갱신 시기가 아니면(만료까지 30일 넘게 남음) 아무 일도 하지 않는다. 갱신되면 nginx가 10분 안에 스스로 재로드하고, 급하면 `docker compose -p gyeongjung exec nginx nginx -s reload`. 갱신된 뒤 알림이 몇 분 안에 해소되는지 본다.
+- **조치**: 위 `ps`에서 멈춘 서비스를 먼저 살린다. `certbot-renew`가 멈췄으면 `docker compose -p gyeongjung up -d certbot-renew`, `blackbox`가 멈췄으면(요약이 "지표가 없습니다"일 때) `docker compose -p gyeongjung up -d blackbox`, `nginx`가 멈췄으면 `docker compose -p gyeongjung up -d nginx`. nginx가 인증서 오류로 시작하지 못하면(`docker compose -p gyeongjung logs --tail 100 nginx`) 그 오류를 먼저 고친다. 볼륨의 인증서는 `docker compose -p gyeongjung --profile tls run --rm -e TLS_DOMAIN=api.<도메인> --entrypoint sh certbot /hooks/check-cert.sh`로 점검하고, 파일이 없거나 짝이 맞지 않으면 `docs/deploy.md` 7절대로 다시 발급한다. 그다음 로그에서 갱신이 실패하는 원인(아래 "인증서 갱신에 실패했다")을 고친 뒤 `docker compose -p gyeongjung exec certbot-renew certbot renew`로 직접 갱신한다. 갱신 시기가 아니면(만료까지 30일 넘게 남음) 아무 일도 하지 않는다. 갱신되면 nginx가 10분 안에 스스로 재로드하고, 급하면 `docker compose -p gyeongjung exec nginx nginx -s reload`. 갱신된 뒤 알림이 몇 분 안에 해소되는지 본다.
 
 ### 디스코드 메시지 `[환경] 인증서 갱신에 실패했다(certbot 종료 코드 N)`
 - **의미**: 갱신 컨테이너가 `certbot renew`에서 실패했다. 실패가 이어지면 12시간마다 같은 메시지가 온다. 만료까지는 아직 여유가 있을 수 있으니(갱신은 만료 30일 전부터 시도한다) 알림 직후에 바로 서비스가 멈추지는 않는다.
 - **먼저 볼 것**: `docker compose -p gyeongjung logs --tail 200 certbot-renew`
 - **가능한 원인**(일반적으로 알려진 것이고 이 서버에서 겪은 것은 아직 없다): Cloudflare 토큰이 만료되거나 폐기되거나 권한이 바뀜(서버 `.env`의 `CLOUDFLARE_CREDENTIALS_FILE` 경로, 파일 내용과 권한 600 확인), Let's Encrypt 한도(같은 이름은 7일에 5번), DNS 전파 지연, 네트워크.
 - **조치**: 원인을 고친 뒤 `docker compose -p gyeongjung exec certbot-renew certbot renew`로 다시 시도한다. 갱신 전체 과정을 인증서를 바꾸지 않고 시험하려면 `... certbot renew --dry-run`(스테이징 서버를 쓰고 배포 훅은 돌리지 않는다). 토큰 파일을 새 파일로 바꿔 끼웠다면 컨테이너가 옛 파일을 계속 볼 수 있으니 `docker compose -p gyeongjung up -d --force-recreate certbot-renew`로 다시 만든다.
+
+### 디스코드 메시지 `[환경] 새 인증서는 받았지만 볼륨에 넣지 못했다(…)`
+- **의미**: certbot은 새 인증서를 받아 두었는데 nginx가 읽는 볼륨(`tls-certs`)에 복사하지 못했다. nginx는 옛 인증서를 계속 쓰므로 만료가 다가오면 "서버 인증서 만료가 14일 이내" 알림으로 이어진다. 갱신 컨테이너가 12시간마다 다시 넣으려고 시도하고 실패하면 같은 메시지를 다시 보낸다.
+- **먼저 볼 것**: `docker compose -p gyeongjung logs --tail 200 certbot-renew`(복사 훅의 오류 메시지), `df -h`(디스크 가득), 볼륨 권한
+- **조치**: 원인(디스크 공간 등)을 고친 뒤 `docker compose -p gyeongjung restart certbot-renew`를 하면 시작하자마자 한 번 확인해서 다시 넣는다. 넣어지면 nginx가 10분 안에 스스로 재로드하고, 급하면 `docker compose -p gyeongjung exec nginx nginx -s reload`.
 
 ## 배포 실패 대응
 배포는 GitHub의 deploy 워크플로로 하고(`docs/deploy.md`), 실패하면 종료 코드로 어디서 멈췄는지 알 수 있다. 서버에서 볼 기록은 배포 사용자의 `~/.gyeongjung/deploy.log`(호출마다 줄 단위)와 `docker compose -p gyeongjung logs --tail 200 <서비스>`다.
