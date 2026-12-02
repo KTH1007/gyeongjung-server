@@ -14,7 +14,7 @@ GitHub Actions의 deploy 워크플로 (수동 실행, main 브랜치만)
 ```
 - 서버는 코드를 빌드하지 않는다. 같은 서버의 다른 서비스(모각작)의 CPU와 메모리를 쓰지 않으려고 완성된 이미지를 받기만 한다.
 - 이미지 태그는 커밋 해시이고 `latest`는 만들지 않는다. 롤백은 이전 커밋 해시로 같은 배포를 다시 하는 것이다.
-- 지금은 사람이 버튼을 눌러 시작한다. 자동 배포는 도메인과 TLS를 붙이는 #39에서 정한다.
+- 지금은 사람이 버튼을 눌러 시작한다. 자동 배포는 #61에서 정한다.
 
 ## 구성 요소
 | 파일 | 어디서 | 하는 일 |
@@ -142,25 +142,28 @@ ssh -i ./gyeongjung-deploy gyeongjung-deploy@<호스트>               # 셸도 
 `preflight`의 FAIL 항목을 모두 고친다. 확인이 끝나면 **개인 키 파일(`gyeongjung-deploy`)을 지운다.** 키는 GitHub 비밀에만 남긴다.
 
 ### 7. TLS 인증서: 첫 발급은 사용자가 직접(새 nginx를 처음 배포하기 전에 한 번), 이후는 자동 갱신
-nginx는 `tls-certs` 볼륨에 인증서가 없으면 뜨지 않는다. Let's Encrypt에서 DNS 검증으로 발급한다(80번 포트를 같은 서버의 다른 서비스가 써서 HTTP 검증은 쓸 수 없다). 발급 스크립트 `ops/tls/issue-cert.sh`는 가짜 docker로 시험했고 **서버에서 실행해 본 적은 없다.**
+nginx는 `tls-certs` 볼륨에 인증서가 없으면 뜨지 않는다. Let's Encrypt에서 DNS 검증으로 발급한다(80번 포트를 같은 서버의 다른 서비스가 써서 HTTP 검증은 쓸 수 없다). 발급 스크립트 `ops/tls/issue-cert.sh`는 가짜 docker로 시험했고, 2026-12-02에 서버에서 스테이징과 운영 발급을 한 번씩 해서 확인했다(아래 절차는 그때 실제로 한 순서다).
 1. Cloudflare에서 이 존의 `Zone → DNS → Edit` 권한만 가진 API 토큰을 만든다. 전역 API 키는 쓰지 않으며 스크립트도 거절한다.
-2. 서버의 저장소 밖에 파일을 만든다. 내용은 `dns_cloudflare_api_token = <토큰>` 한 줄이고 권한은 600이다. 토큰은 채팅과 저장소에 올리지 않는다.
+2. 서버의 저장소 밖에 파일을 만든다. 내용은 `dns_cloudflare_api_token = <토큰>` 한 줄이고 권한은 600이다. 발급과 갱신을 배포 사용자 권한으로 돌리므로 소유자는 배포 사용자(`gyeongjung-deploy`)로 하고 그 홈에 둔다(예: `/home/gyeongjung-deploy/cloudflare.ini`). 관리 계정에서 빈 파일을 먼저 만들고(`sudo install -m 600 -o gyeongjung-deploy -g gyeongjung-deploy /dev/null <경로>`), 토큰은 명령줄과 셸 기록에 남지 않게 `read -rsp 'Cloudflare 토큰: ' T`로 받아 `printf 'dns_cloudflare_api_token = %s\n' "$T" | sudo tee <경로> > /dev/null`로 넣고 `unset T`를 한다. 파일 크기나 가린 줄만 보면 토큰이 빈 파일도 통과하므로(2026-12-02에 그런 일이 있었다, 접두 27자와 줄바꿈 1자인 28바이트) `sudo awk -F' = ' '{print length($2)}' <경로>`로 토큰 글자 수가 0이 아닌지 본다. 토큰은 채팅과 저장소에 올리지 않는다.
 3. 스테이징(시험용 서버)으로 먼저 돌린다. 이 인증서는 브라우저와 Cloudflare가 믿지 않아서 nginx 볼륨에는 들어가지 않는다.
    ```
-   TLS_DOMAIN=api.<도메인> TLS_EMAIL=<이메일> CLOUDFLARE_CREDENTIALS_FILE=<토큰 파일의 절대 경로> ops/tls/issue-cert.sh staging
+   cd /opt/gyeongjung
+   sudo -H -u gyeongjung-deploy env TLS_DOMAIN=api.<도메인> TLS_EMAIL=<이메일> CLOUDFLARE_CREDENTIALS_FILE=<토큰 파일의 절대 경로> ops/tls/issue-cert.sh staging
    ```
+   서버의 `docker compose` 플러그인이 배포 사용자 홈에만 있고 `.env`도 배포 사용자 소유라서 배포 사용자 권한으로 돌린다(2026-12-02에 이 방식으로 성공했다).
    성공하면 마지막에 `<도메인>-staging` 이름의 인증서 목록이 나온다. 이 과정에서 존에 `_acme-challenge` TXT 레코드가 잠깐 생겼다 지워진다.
 4. 같은 명령에서 `staging`을 `production`으로 바꿔 진짜 발급을 한다. 도메인 이름이 공개 인증서 투명성 로그에 영구히 남고, 같은 이름은 7일에 5번까지만 발급된다.
 5. 운영 발급이 끝나면 스크립트가 볼륨의 두 파일을 자동으로 점검한다(`ops/tls/check-cert.sh`: 파일이 있는지, 만료까지 14일 넘게 남았는지, 키가 인증서와 한 쌍인지, `TLS_DOMAIN` 이름이 있는지). 나중에 다시 보려면 `docker compose --profile tls run --rm -e TLS_DOMAIN=api.<도메인> --entrypoint sh certbot /hooks/check-cert.sh`를 돌린다. 사전 점검(`preflight`)은 서버에 아무것도 만들지 않는 규칙이라 볼륨 안을 읽지 못해서 이 점검이 따로 있다.
-6. 서버 `.env`에 `CLOUDFLARE_CREDENTIALS_FILE=<토큰 파일의 절대 경로>`를 적는다. 배포가 `certbot-renew`를 띄우고, 이 값이 있어야 갱신이 된다.
+6. 확인이 끝난 스테이징 인증서는 지운다: `docker compose -p gyeongjung exec certbot-renew certbot delete --cert-name api.<도메인>-staging --non-interactive`. 지우지 않으면 갱신 컨테이너가 그 인증서도 갱신 대상으로 보고 나중에 시험 서버로 갱신을 시도한다(서버에서 확인함: 처음 확인 때 "아직 갱신 시기가 아니다"로 건너뛰었다). 이름이 `-staging`으로 끝나는지 눈으로 확인하고 실행한다. 운영 인증서 이름을 쓰면 운영 인증서가 지워진다.
+7. 서버 `.env`에 `CLOUDFLARE_CREDENTIALS_FILE=<토큰 파일의 절대 경로>`를 적는다. 배포가 `certbot-renew`를 띄우고, 이 값이 있어야 갱신이 된다.
 
-**갱신과 알림** (구현과 시험은 끝났고 서버에서 돌려 본 적은 없다)
-- 인증서는 90일이다. `certbot-renew`가 시작하자마자 한 번, 이후 12시간마다 `certbot renew`를 돈다. 만료가 30일보다 많이 남았으면 아무것도 하지 않는다.
+**갱신과 알림** (2026-12-02 서버에서 확인함: 갱신 컨테이너의 첫 실행, `--dry-run`, 강제 갱신 1회로 훅 → 볼륨 → nginx 재로드 → 만료 감시, 갱신 실패 알림 도착. 만료 30일 전에 저절로 시작되는 첫 자연 갱신은 2027-01-31 무렵이라 아직 확인 전)
+- 운영 인증서는 발급일부터 90일이다(2026-12-02 발급, 만료 2027-03-02). Let's Encrypt는 2027-02-10부터 기본 수명을 64일로, 2028-02-16부터 45일로 줄이므로 갱신이 시작되는 시점(남은 30일)과 만료 알림 기준(14일)이 수명에 맞는지 그때 다시 본다. `certbot-renew`가 시작하자마자 한 번, 이후 12시간마다 `certbot renew`를 돈다. 만료가 30일보다 많이 남았으면 아무것도 하지 않는다. 서버에서 갱신을 시험하는 방법은 둘이다. `--dry-run`은 DNS 검증 경로만 보고 배포 훅은 돌리지 않는다. `--force-renewal`은 훅, 볼륨, nginx 재로드까지 보지만 운영 발급 1회를 쓴다(같은 이름은 7일에 5번까지).
 - 갱신되면 발급 때 certbot이 저장해 둔 훅(`deploy-hook.sh`)이 새 인증서를 `tls-certs` 볼륨에 넣고, nginx가 스스로 파일 변경을 보고 재로드한다(`CERT_RELOAD_INTERVAL`, 기본 600초). 인증서와 키가 서로 안 맞는 중간 상태는 반영하지 않고 기존 인증서로 계속 응답한다. 갱신이 성공으로 끝나도 훅이 실패해 볼륨에 못 넣을 수 있어서, 갱신 컨테이너가 매 주기마다 볼륨의 파일과 최신 인증서를 비교해 다르면 다시 넣고 못 넣으면 알린다. 갱신 컨테이너에 Docker 소켓이나 nginx와의 프로세스 공유는 주지 않았다.
 - 발급과 갱신은 같은 이미지, 같은 토큰 경로(`/run/secrets/cloudflare.ini`), 같은 훅 경로(`/hooks/deploy-hook.sh`)를 써야 한다. 갱신 설정이 발급 때 그 경로들을 볼륨에 적어 두기 때문이고, `ComposeProdOverlayTest`가 지킨다.
 - **갱신 실패 알림**: `certbot renew`가 실패하면 디스코드로 `[환경] 인증서 갱신에 실패했다(certbot 종료 코드 N)`를 보낸다. 실패가 이어지면 12시간마다 반복된다. 컨테이너가 죽으면 이 알림도 없다.
 - **만료 임박 알림**: `blackbox_exporter`가 nginx가 실제로 내주는 인증서의 만료일을 1분마다 읽고, 남은 기간이 14일 미만이면 Grafana 규칙 `tls-cert-expiry`가 디스코드로 알린다. 갱신 컨테이너와 따로 두어서, 갱신이 조용히 멈춰도 알 수 있다. 지표가 아예 없어도(nginx나 blackbox가 안 돎) 알린다. 방문자가 받는 Cloudflare 인증서는 서버 인증서와 따로 `edge-tls-expiry` 수집 작업이 공개 주소(`https://api.<도메인>/healthz`)에 접속해 만료일을 읽고, 남은 기간이 10일 미만이면 규칙 `edge-tls-cert-expiry`가 알린다(이 서버에서 공개 주소로 나갈 수 있어야 하고, 못 나가면 지표가 없어져 같은 규칙이 알린다). 규칙이 둘 늘어 스모크의 `EXPECTED_ALERT_RULES`는 9다.
-- 메모리 한도(`certbot`과 `certbot-renew` 256MiB, `blackbox` 64MiB)는 서버에서 재지 않은 값이다.
+- 메모리 한도(`certbot`과 `certbot-renew` 256MiB, `blackbox` 64MiB): 배포 직후 유휴 상태에서 `certbot-renew`와 `blackbox`는 각각 약 3.6MiB였고 스테이징과 운영 발급은 한도 안에서 끝났다. 갱신이 도는 동안의 사용량은 재지 못했다.
 
 ## 배포하기
 1. GitHub → Actions → **deploy** → Run workflow. Branch는 `main`이어야 한다(다른 브랜치는 두 잡이 건너뛰어진다).
@@ -250,5 +253,5 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 
 ## 하지 않는 것
 - 서버에서 이미지 빌드, 서버 재부팅, Docker 데몬 재시작, 서버 전체 정리 명령, 호스트 전체 하드닝(SSH 설정, 방화벽 변경). 같은 서버의 다른 서비스를 멈추거나 바꿀 수 있어서다.
-- 자동 배포(#39 이전). 배포 사용자에게 sudo나 셸 권한을 주는 것.
+- 자동 배포(#61 이전). 배포 사용자에게 sudo나 셸 권한을 주는 것.
 - 로컬 `.env`나 비밀을 저장소와 이슈에 올리는 것.
