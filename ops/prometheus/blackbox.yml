@@ -1,6 +1,7 @@
-# blackbox_exporter 모듈. nginx가 실제로 내주는 서버 인증서의 만료일을 읽는다(#39).
-# 이름과 체인 검증은 Cloudflare Full (strict)가 하고, 여기서 검증을 켜면 신뢰받지 못하는 인증서(스테이징, 시험용)에서는
-# 응답이 없어 만료 지표 자체가 사라지므로 검증은 끄고 만료일만 읽는다. HTTPS가 아니면 실패로 본다.
+# blackbox_exporter 모듈. 접속해서 상대가 내주는 인증서의 만료일을 읽는다(#39). 두 곳에 쓴다: nginx가 실제로 내주는
+# 서버 인증서(수집 작업 tls-expiry)와 방문자가 받는 Cloudflare 인증서(수집 작업 edge-tls-expiry, 공개 주소).
+# 이름과 체인 검증은 Cloudflare Full (strict)와 방문자의 브라우저가 하고, 여기서 검증을 켜면 신뢰받지 못하는 인증서
+# (스테이징, 시험용)에서는 응답이 없어 만료 지표 자체가 사라지므로 검증은 끄고 만료일만 읽는다. HTTPS가 아니면 실패로 본다.
 modules:
   tls_expiry:
     prober: http

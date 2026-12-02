@@ -325,3 +325,45 @@ groups:
                 - evaluator:
                     type: lt
                     params: [14]
+
+      # 방문자가 받는 인증서(Cloudflare Universal SSL)가 만료 10일 안으로 들어오면 알린다. Cloudflare는 만료 약 30일 전부터 갱신을
+      # 시도하므로 10일 미만이면 갱신이 3주 가까이 실패한 것이다(10일은 제안값). 서버 인증서와 달리 이 인증서의 갱신은 우리가
+      # 하지 않아서 Cloudflare 알림 말고는 만료를 미리 알 방법이 없고, UptimeRobot 무료는 SSL 감시가 유료라 못 쓴다. 지표가 아예
+      # 없어도(blackbox가 안 돌거나 서버에서 공개 주소로 못 나감) 알려야 해서 위와 같이 -9999 표식을 쓴다.
+      - uid: edge-tls-cert-expiry
+        title: 방문자용(Cloudflare) 인증서 만료가 10일 이내
+        condition: C
+        for: 10m
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ if $values.B }}{{ if lt $values.B.Value -9000.0 }}방문자용 인증서 지표가 없습니다. blackbox가 안 돌거나 서버에서 공개 주소로 접속하지 못하는 것일 수 있습니다{{ else }}방문자가 받는 인증서(Cloudflare) 만료까지 {{ printf "%.1f" $values.B.Value }}일 남았습니다. Cloudflare의 자동 갱신이 실패하고 있을 수 있습니다{{ end }}{{ else }}방문자용 인증서 지표를 읽지 못했습니다{{ end }}'
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: '(min(probe_ssl_earliest_cert_expiry{job="edge-tls-expiry"}) - time()) / 86400 or on() vector(-9999)'
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [10]
