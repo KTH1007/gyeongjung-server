@@ -60,7 +60,7 @@
 worker는 웹 포트를 닫아 두어서(`server.port: -1`) 지금은 효과가 없다. api가 생기면 같은 `application.yml`로 적용된다. 값은 측정 전 제안이고 계획 2의 api 이슈에서 확정한다. 스프링의 환경변수 규칙으로 덮어쓸 수 있다(예: `SERVER_TOMCAT_THREADS_MAX`).
 
 ### 호스트 메모리 알림
-`host-memory-low`: 서버 전체의 가용 메모리가 10% 미만으로 5분 이어지면 알린다(`ops/grafana/alerting/rules.yml`). 값이 없으면 "측정할 수 없습니다"로 요약한다. 규칙은 모두 7개이고 `ops/smoke.sh`는 호출하는 쪽이 넘기는 `EXPECTED_ALERT_RULES`(7)와 비교한다. 이 숫자는 배포 파이프라인(#14)이 넘긴다. 대응은 `docs/runbook.md`에 있다.
+`host-memory-low`: 서버 전체의 가용 메모리가 10% 미만으로 5분 이어지면 알린다(`ops/grafana/alerting/rules.yml`). 값이 없으면 "측정할 수 없습니다"로 요약한다. 규칙은 모두 8개이고 `ops/smoke.sh`는 호출하는 쪽이 넘기는 `EXPECTED_ALERT_RULES`(7)와 비교한다. 이 숫자는 배포 파이프라인(#14)이 넘긴다. 대응은 `docs/runbook.md`에 있다.
 
 ## Redis를 쓰지 않는 이유와 도입 조건
 - 지금은 입구 nginx가 하나라서 api가 몇 개든 요청이 nginx를 먼저 지나고, 한도가 합쳐서 계산된다. Redis는 컨테이너와 장애점이 늘고, 기본 nginx는 Redis와 연동할 수 없어 다른 빌드(OpenResty)나 앱 코드가 필요하다. 지금은 얻는 것이 없다.

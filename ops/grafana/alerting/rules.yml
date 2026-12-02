@@ -279,3 +279,49 @@ groups:
                 - evaluator:
                     type: gt
                     params: [12]
+
+  # 서버 인증서가 만료 14일 안으로 들어오면 알린다. Let's Encrypt 인증서는 만료 약 30일 전부터 갱신되므로 14일 미만이면 갱신이
+  # 2주 넘게 실패한 것이다. 갱신 컨테이너가 죽어서 실패 알림도 못 보내는 경우의 안전망이라 지표가 아예 없어도(nginx나 blackbox가
+  # 안 돎) 알려야 해서 noDataState를 Alerting으로 두고, 없을 때는 -9999로 채워 값으로 "지표 없음"을 구분한다.
+  - orgId: 1
+    name: tls
+    folder: 운영
+    interval: 1m
+    rules:
+      - uid: tls-cert-expiry
+        title: 서버 인증서 만료가 14일 이내
+        condition: C
+        for: 10m
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ if $values.B }}{{ if lt $values.B.Value -9000.0 }}인증서 지표가 없습니다. nginx나 blackbox가 안 도는 것일 수 있습니다{{ else }}서버 인증서 만료까지 {{ printf "%.1f" $values.B.Value }}일 남았습니다. 갱신이 실패하고 있을 수 있습니다{{ end }}{{ else }}인증서 지표를 읽지 못했습니다{{ end }}'
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: '(min(probe_ssl_earliest_cert_expiry{job="tls-expiry"}) - time()) / 86400 or on() vector(-9999)'
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [14]

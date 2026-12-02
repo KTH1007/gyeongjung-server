@@ -346,6 +346,63 @@ rm -f "$hdr" "$out"
 if [ "$(ec -s -m 10 -o /dev/null -w '%{http_code}' "$EURL/healthz")" = 200 ]; then pass "막은 뒤에도 /healthz는 200이다"; else fail "/healthz가 200이 아니다"; fi
 if ec -s -m 10 "$EURL/actuator-like-path" | grep -q 'stub='; then pass "다른 경로는 지금처럼 api로 전달된다"; else fail "다른 경로가 api로 전달되지 않는다"; fi
 
+echo "[16] 인증서 파일이 바뀌면 nginx가 스스로 재로드한다 (확인 주기 1초)"
+# 워커 프로세스 번호 목록. 재로드되면 새 워커가 떠서 번호가 바뀐다.
+# 재로드 직후 잠깐 남아 있는 "종료 중인" 옛 워커는 세지 않는다.
+workers() { $DC exec -T nginx sh -c "ps -o pid,args | grep 'nginx: worker process' | grep -v 'grep\|shutting down' | awk '{print \$1}' | sort | tr '\n' ' '"; }
+emerg_count() { $DC logs nginx 2>&1 | grep -c 'emerg' || true; }
+# 기대한 인증서가 내려올 때까지 최대 20초 기다린다.
+wait_served() { for _ in $(seq 1 40); do [ "$(fingerprint_served)" = "$1" ] && return 0; sleep 0.5; done; return 1; }
+
+before=$(workers)
+sleep 4
+if [ -n "$before" ] && [ "$(workers)" = "$before" ]; then pass "인증서가 그대로면 재로드하지 않는다 (워커 프로세스가 같다)"; else fail "인증서가 그대로인데 워커가 바뀌었거나 워커를 못 읽었다: '$before' -> '$(workers)'"; fi
+
+swap=$(mktemp -d); bash ops/nginx/test/make-test-cert.sh "$swap" "$SNAME"
+cp "$swap/fullchain.pem" "$CERT_DIR/fullchain.pem"; cp "$swap/privkey.pem" "$CERT_DIR/privkey.pem"
+if wait_served "$(fingerprint_file "$swap/fullchain.pem")"; then pass "파일만 바꾸면 사람이 재로드하지 않아도 새 인증서를 내준다"; else fail "20초가 지나도 새 인증서를 내주지 않는다 (내주는 것: $(fingerprint_served))"; fi
+after=$(workers)
+if [ -n "$after" ] && [ "$after" != "$before" ]; then pass "재로드로 워커 프로세스가 새로 떴다"; else fail "워커가 그대로다: '$before' -> '$after'"; fi
+# 재로드를 마친 뒤에는 파일이 그대로이므로 다시 재로드하지 않는다(재로드한 내용을 기억하지 못하면 매번 재로드한다).
+sleep 3
+settled=$(workers)
+sleep 3
+if [ -n "$settled" ] && [ "$(workers)" = "$settled" ]; then pass "재로드한 뒤에는 파일이 그대로인 동안 다시 재로드하지 않는다"; else fail "재로드한 뒤에도 워커가 계속 바뀐다: '$settled' -> '$(workers)'"; fi
+
+# 인증서와 키가 서로 안 맞는 중간 상태(갱신 도중이나 실수)에서는 반영하지 않고 기존 인증서로 계속 응답한다.
+good_fp=$(fingerprint_served)
+broken=$(mktemp -d); bash ops/nginx/test/make-test-cert.sh "$broken" "$SNAME"
+emerg_before=$(emerg_count)
+cp "$broken/fullchain.pem" "$CERT_DIR/fullchain.pem"
+sleep 4
+status=$(curl -s -k -m 10 --resolve "$SNAME:$SPORT:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$SNAME:$SPORT/healthz")
+if [ "$(fingerprint_served)" = "$good_fp" ] && [ "$status" = 200 ]; then pass "짝이 안 맞는 파일은 반영하지 않고 기존 인증서로 계속 응답한다"; else fail "짝이 안 맞는 상태에서 응답이 달라졌다 (HTTPS $status, 지문 변경: $([ "$(fingerprint_served)" = "$good_fp" ] && echo 없음 || echo 있음))"; fi
+# 맞지 않는 쌍은 nginx에 재로드를 시키기 전에 설정 검사에서 걸러야 한다. 걸러지지 않으면 nginx가 재로드를 시도하다 오류 로그를 남긴다.
+if [ "$(emerg_count)" = "$emerg_before" ]; then pass "짝이 안 맞는 동안 nginx 오류 로그에 새 오류가 쌓이지 않는다"; else fail "짝이 안 맞는 동안 nginx 오류 로그가 늘었다 ($emerg_before -> $(emerg_count))"; fi
+cp "$broken/privkey.pem" "$CERT_DIR/privkey.pem"
+if wait_served "$(fingerprint_file "$broken/fullchain.pem")"; then pass "짝을 맞추면 다시 반영한다"; else fail "짝을 맞춘 뒤에도 새 인증서를 내주지 않는다"; fi
+rm -rf "$swap" "$broken"
+
+echo "[17] blackbox_exporter가 nginx가 내주는 인증서의 만료일을 읽는다"
+$DC up -d blackbox > /dev/null 2>&1 || fail "blackbox가 뜨지 않는다"
+sleep 2
+probe() { $DC exec -T nginx wget -q -O - "http://blackbox:9115/probe?module=tls_expiry&target=$1" 2> /dev/null; }
+metric() { echo "$1" | awk -v name="$2" '$1==name {print $2}'; }
+not_after() {
+    python3 - "$1" << 'PY'
+import ssl, subprocess, sys
+end = subprocess.run(["openssl", "x509", "-noout", "-enddate", "-in", sys.argv[1]], capture_output=True, text=True).stdout.strip().split("=", 1)[1]
+print(int(ssl.cert_time_to_seconds(end)))
+PY
+}
+out=$(probe "https://nginx:443/healthz")
+want=$(not_after "$CERT_DIR/fullchain.pem")
+seen=$(metric "$out" probe_ssl_earliest_cert_expiry)
+if [ "$(metric "$out" probe_success)" = 1 ]; then pass "자체 서명 인증서를 내주는 nginx에도 probe가 성공한다"; else fail "probe가 성공하지 않았다: ${out:-응답 없음}"; fi
+if [ -n "$seen" ] && [ "$(python3 -c "print(int(float('$seen')))")" = "$want" ]; then pass "읽은 만료일이 nginx가 내주는 인증서의 만료일과 같다 ($want)"; else fail "만료일이 다르다 (읽은 값: ${seen:-없음}, 기대: $want)"; fi
+http_out=$(probe "http://nginx:80/healthz")
+if [ "$(metric "$http_out" probe_success)" = 0 ]; then pass "HTTPS가 아니면 probe가 실패한다"; else fail "HTTP 주소인데 probe가 실패로 나오지 않았다: ${http_out:-응답 없음}"; fi
+
 if [ "$failures" -eq 0 ]; then
     echo "nginx 시험 통과"
 else

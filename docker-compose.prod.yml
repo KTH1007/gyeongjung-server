@@ -30,3 +30,11 @@ services:
   backup:
     profiles: !reset []
     restart: unless-stopped
+
+  # 인증서 자동 갱신과 만료 감시(#39). 서버 .env에 CLOUDFLARE_CREDENTIALS_FILE이 있어야 갱신이 된다.
+  certbot-renew:
+    profiles: !reset []
+    restart: unless-stopped
+
+  blackbox:
+    restart: unless-stopped
