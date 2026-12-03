@@ -30,7 +30,7 @@ sha256() {
 }
 
 hash_of() { # 서비스 이름
-    local paths path file
+    local paths path file files digest listing
     if ! paths=$(paths_of "$1"); then
         echo "알 수 없는 서비스다: '$1'" >&2
         return 2
@@ -45,10 +45,22 @@ hash_of() { # 서비스 이름
     # 파일 이름과 내용을 함께 해시에 넣는다(파일이 지워지거나 이름이 바뀌어도 바뀌게). 정렬해서 찾는 순서에 기대지 않는다.
     # 경로에 공백이 없어서 따옴표 없이 풀어서 넘긴다.
     # shellcheck disable=SC2086
-    find $paths -type f | LC_ALL=C sort | while IFS= read -r file; do
-        printf '%s\n' "$file"
-        sha256 < "$file"
-    done | sha256 | cut -d' ' -f1
+    if ! files=$(find $paths -type f | LC_ALL=C sort); then
+        echo "파일 목록을 읽지 못했다 ($1)" >&2
+        return 2
+    fi
+    # 파이프 안의 반복문은 중간 파일의 실패를 마지막 반복의 성공으로 덮어서, 읽지 못한 파일을 뺀 해시를 성공으로 내보낸다.
+    # 그러면 그 파일의 내용만 바뀐 배포가 재생성을 놓치므로 반복마다 실패를 직접 보고 멈춘다.
+    listing=""
+    while IFS= read -r file; do
+        [ -n "$file" ] || continue
+        if ! digest=$(sha256 < "$file"); then
+            echo "파일을 읽지 못했다: $file ($1)" >&2
+            return 2
+        fi
+        listing="$listing$file $digest"$'\n'
+    done <<< "$files"
+    printf '%s' "$listing" | sha256 | cut -d' ' -f1
 }
 
 if [ "${1:-}" = --env ]; then
