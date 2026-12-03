@@ -9,6 +9,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -63,7 +64,8 @@ final class ConfigMounts {
     }
 
     static String envName(String service) {
-        return "CONFIG_HASH_" + service.toUpperCase().replace('-', '_');
+        // 터키어 같은 로캘에서는 i가 İ가 되어 스크립트가 내는 이름과 달라진다.
+        return "CONFIG_HASH_" + service.toUpperCase(Locale.ROOT).replace('-', '_');
     }
 
     // 저장소의 ops/를 destination/ops로 복사해서 destination을 저장소 루트처럼 쓴다. 권한 비트도 그대로 가져간다.

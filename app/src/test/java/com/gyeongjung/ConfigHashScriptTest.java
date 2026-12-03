@@ -1,10 +1,12 @@
 package com.gyeongjung;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -148,6 +150,27 @@ class ConfigHashScriptTest {
         // then
         // 없는 경로를 빼고 해시를 내면 파일이 지워진 배포가 "바뀌지 않음"으로 보이고, compose는 없는 마운트 원본을 폴더로 만들어 버린다.
         assertThat(run.exitCode()).isEqualTo(2);
+    }
+
+    @Test
+    void 읽을_수_없는_파일이_있으면_불완전한_해시를_내지_않고_2로_끝난다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        Path root = ConfigMounts.copyOps(temp.resolve("repo"));
+        Path unreadable = root.resolve("ops/nginx/nginx.conf");
+        Files.setPosixFilePermissions(unreadable, Set.<PosixFilePermission>of());
+        // 파일 권한을 무시하는 환경(root)에서는 읽을 수 없는 상태를 만들 수 없다.
+        assumeFalse(Files.isReadable(unreadable));
+
+        // when
+        ProcessOutput single = ConfigMounts.runHash(root, "nginx");
+        ProcessOutput all = ConfigMounts.runHash(root, "--env");
+
+        // then
+        // 이름순으로 뒤에 읽을 수 있는 파일(templates)이 남아 있어도 중간 파일의 실패를 성공으로 넘기면, 이 파일의 내용만 바뀐
+        // 배포가 해시가 같아서 재생성을 놓친다(#67 리뷰).
+        assertThat(single.exitCode()).isEqualTo(2);
+        assertThat(all.exitCode()).isEqualTo(2);
     }
 
     @Test
