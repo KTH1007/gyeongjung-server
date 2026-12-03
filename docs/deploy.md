@@ -24,7 +24,7 @@ GitHub Actions의 deploy 워크플로 (수동 실행, main 브랜치만)
 | `ops/remote-deploy.sh` | 러너 | 고정한 호스트 키로 접속해 `preflight`, `deploy`를 차례로 요청하고 종료 코드의 뜻을 알려준다 |
 | `ops/ssh-deploy.sh` | 서버 | 배포 키의 강제 명령. `deploy <태그>`와 `preflight [<태그>]`만 받고 나머지는 거부, 호출 기록을 남긴다 |
 | `ops/lock-run.py` | 서버 | 배포가 한 번에 하나만 돌게 파일 락을 잡는다 |
-| `ops/preflight.sh` | 서버 | 읽기 전용 사전 점검(Docker, Compose 2.24 이상, python3, 포트, 디스크 8GB, 메모리 4GB, `.env`, 레지스트리, 이미지 태그, 이웃 서비스 상태) |
+| `ops/preflight.sh` | 서버 | 읽기 전용 사전 점검(Docker, Compose 2.24 이상, python3, 포트, 디스크 8GB, 메모리 4GB, `.env`, 인증서 토큰 파일, 레지스트리, 이미지 태그, 이웃 서비스 상태) |
 | `ops/deploy.sh` | 서버 | 이미지 받기, 배포 직전 백업, 교체, 확인, 롤백 |
 | `ops/rolling.sh` | 서버 | api 복제본을 한 개씩 교체(api가 생기면 `deploy.sh`가 부른다) |
 | `ops/smoke.sh` | 서버 | 배포 직후 확인(worker 헬스, Prometheus 타깃) |
@@ -155,7 +155,7 @@ nginx는 `tls-certs` 볼륨에 인증서가 없으면 뜨지 않는다. Let's En
 4. 같은 명령에서 `staging`을 `production`으로 바꿔 진짜 발급을 한다. 도메인 이름이 공개 인증서 투명성 로그에 영구히 남고, 같은 이름은 7일에 5번까지만 발급된다.
 5. 운영 발급이 끝나면 스크립트가 볼륨의 두 파일을 자동으로 점검한다(`ops/tls/check-cert.sh`: 파일이 있는지, 만료까지 14일 넘게 남았는지, 키가 인증서와 한 쌍인지, `TLS_DOMAIN` 이름이 있는지). 나중에 다시 보려면 `/opt/gyeongjung`에서 `sudo -H -u gyeongjung-deploy docker compose --profile tls run --rm -e TLS_DOMAIN=api.<도메인> --entrypoint sh certbot /hooks/check-cert.sh`를 돌린다(`docker compose`는 배포 사용자 권한으로 돌린다). 사전 점검(`preflight`)은 서버에 아무것도 만들지 않는 규칙이라 볼륨 안을 읽지 못해서 이 점검이 따로 있다.
 6. 확인이 끝난 스테이징 인증서는 지운다: `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec certbot-renew certbot delete --cert-name api.<도메인>-staging --non-interactive`(`/opt/gyeongjung`에서, 배포 사용자 권한으로). 지우지 않으면 갱신 컨테이너가 그 인증서도 갱신 대상으로 보고 나중에 시험 서버로 갱신을 시도한다(서버에서 확인함: 처음 확인 때 "아직 갱신 시기가 아니다"로 건너뛰었다). 이름이 `-staging`으로 끝나는지 눈으로 확인하고 실행한다. 운영 인증서 이름을 쓰면 운영 인증서가 지워진다.
-7. 서버 `.env`에 `CLOUDFLARE_CREDENTIALS_FILE=<토큰 파일의 절대 경로>`를 적는다. 배포가 `certbot-renew`를 띄우고, 이 값이 있어야 갱신이 된다.
+7. 서버 `.env`에 `CLOUDFLARE_CREDENTIALS_FILE=<토큰 파일의 절대 경로>`를 적는다. 배포가 `certbot-renew`를 띄우고, 이 값이 있어야 갱신이 된다. 값이 비면 compose가 `/dev/null`을, 없는 경로면 그 자리에 폴더를 만들어 마운트해서 갱신이 조용히 깨지므로 사전 점검이 배포 전에 막는다: 절대 경로, 파일이 있음, 소유자만 읽는 권한(600), `dns_cloudflare_api_token` 줄에 값이 있음을 확인한다(토큰 내용은 읽어도 출력하지 않는다). 배포 직전에 인증서 자체(볼륨의 `fullchain.pem`)를 확인하지는 않는다. 사전 점검은 읽기 전용이라 컨테이너를 띄워 볼륨을 읽지 않고, 기본 스모크도 nginx를 보지 않는다. 인증서가 없어 nginx가 못 뜨면 UptimeRobot(5분)과 `tls-cert-expiry`의 "지표 없음" 알림(10분)이 잡는다.
 
 **갱신과 알림** (2026-12-02 서버에서 확인함: 갱신 컨테이너의 첫 실행, `--dry-run`, 강제 갱신 1회로 훅 → 볼륨 → nginx 재로드 → 만료 감시, 갱신 실패 알림 도착. 만료 30일 전에 저절로 시작되는 첫 자연 갱신은 2027-01-31 무렵이라 아직 확인 전)
 - 운영 인증서는 발급일부터 90일이다(2026-12-02 발급, 만료 2027-03-02). Let's Encrypt는 2027-02-10부터 기본 수명을 64일로, 2028-02-16부터 45일로 줄이므로 갱신이 시작되는 시점(남은 30일)과 만료 알림 기준(14일)이 수명에 맞는지 그때 다시 본다. `certbot-renew`가 시작하자마자 한 번, 이후 12시간마다 `certbot renew`를 돈다. 만료가 30일보다 많이 남았으면 아무것도 하지 않는다. 서버에서 갱신을 시험하는 방법은 둘이다. `--dry-run`은 DNS 검증 경로만 보고 배포 훅은 돌리지 않는다. `--force-renewal`은 훅, 볼륨, nginx 재로드까지 보지만 운영 발급 1회를 쓴다(같은 이름은 7일에 5번까지).

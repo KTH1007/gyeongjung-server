@@ -140,6 +140,44 @@ check_env_file() {
 }
 check_env_file
 
+# 7-1. 인증서 토큰 파일. compose는 값이 비면 /dev/null을, 없는 경로면 그 자리에 폴더를 만들어서 마운트한다. 갱신 컨테이너가 토큰 없이
+# 돌거나 폴더를 토큰 파일로 읽다가 실패하는데, 알림은 갱신이 이미 어긋난 뒤에 온다. 파일이 있는지, 소유자만 읽는지, 토큰 줄이 있는지만
+# 보고 내용은 출력하지 않는다.
+check_cloudflare_credentials() {
+    if [ ! -f "$env_file" ]; then
+        # .env 실패 하나로 보여 준다. 같은 원인을 둘로 세면 진짜 원인을 찾기 어렵다.
+        skip "토큰 파일" ".env가 없어서 점검할 수 없다 (위의 .env 실패를 먼저 고친다)"
+        return
+    fi
+    local file perm problems=""
+    file=$(env_value CLOUDFLARE_CREDENTIALS_FILE)
+    if [ -z "$file" ]; then
+        fail "토큰 파일" "$env_file 에 CLOUDFLARE_CREDENTIALS_FILE이 없거나 비어 있다. 비어 있으면 compose가 /dev/null을 마운트해서 인증서 갱신이 실패한다"
+        return
+    fi
+    case "$file" in
+        /*) ;;
+        *)
+            fail "토큰 파일" "절대 경로여야 한다 ($file)"
+            return
+            ;;
+    esac
+    if [ ! -f "$file" ]; then
+        fail "토큰 파일" "$file 이(가) 파일이 아니거나 없다. 없는 경로는 compose가 폴더로 만들어 버리므로 배포 전에 파일을 먼저 만든다"
+        return
+    fi
+    # shellcheck disable=SC2012
+    perm=$(ls -ld "$file" | cut -c1-10)
+    [ "${perm:4:6}" = "------" ] || problems="$problems 권한이 $perm (토큰이 담긴 파일이라 600이어야 한다);"
+    if [ ! -r "$file" ]; then
+        problems="$problems 읽을 수 없다;"
+    elif ! grep -Eq '^[[:space:]]*dns_cloudflare_api_token[[:space:]]*=[[:space:]]*[^[:space:]]' "$file"; then
+        problems="$problems dns_cloudflare_api_token 값이 없다;"
+    fi
+    if [ -z "$problems" ]; then ok "토큰 파일"; else fail "토큰 파일" "$file:$problems"; fi
+}
+check_cloudflare_credentials
+
 # 8. compose 설정. 필수 변수 누락, 문법 오류를 실제 서버의 .env와 합쳐서 잡는다.
 if [ -z "$compose_available" ]; then
     # Compose가 없으면 모든 compose 명령이 같은 이유로 실패한다. 실패를 둘로 보여주면 진짜 원인을 찾기 어렵다.
