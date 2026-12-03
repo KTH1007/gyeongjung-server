@@ -32,6 +32,7 @@ class PreflightScriptTest {
             DB_USERNAME=gyeongjung
             DB_PASSWORD=secret
             GRAFANA_ADMIN_PASSWORD=secret
+            CLOUDFLARE_CREDENTIALS_FILE=@CREDENTIALS@
             """;
 
     // 호출 기록은 FAKE_STATE/calls.log에 남긴다. FAKE_* 값으로 상황을 바꾼다.
@@ -557,6 +558,58 @@ class PreflightScriptTest {
         assertThat(latest.calls()).isEmpty();
     }
 
+    @Test
+    void 토큰_파일이_없거나_이상하면_실패한다(@TempDir Path temp) throws IOException, InterruptedException {
+        // given
+        Map<String, Path> broken = brokenCredentialEnvs(temp.resolve("envs"));
+
+        // when
+        List<String> accepted = new ArrayList<>();
+        int run = 0;
+        for (Map.Entry<String, Path> entry : broken.entrySet()) {
+            Result result =
+                    preflight(
+                            temp.resolve("run-" + run++),
+                            Map.of("ENV_FILE", entry.getValue().toString()));
+            if (!hasFailure(result, "토큰 파일")) {
+                accepted.add(entry.getKey());
+            }
+        }
+
+        // then
+        // 값이 비면 compose가 /dev/null을, 없는 경로면 폴더를 만들어 마운트해서 갱신 컨테이너가 토큰 없이 돌고, 알림은 갱신이 이미
+        // 어긋난 뒤에 온다. 배포 전에 막는다.
+        assertThat(accepted).as("실패해야 하는데 통과한 경우").isEmpty();
+    }
+
+    @Test
+    void 토큰_파일의_내용은_결과에_나오지_않는다(@TempDir Path temp) throws IOException, InterruptedException {
+        // given
+        String secret = "SECRET-TOKEN-VALUE-123";
+        String content = "dns_cloudflare_api_token = " + secret + "\n";
+
+        // when
+        Result passing = preflightWithCredentials(temp, "a", content, "rw-------");
+        Result failing = preflightWithCredentials(temp, "b", content, "rw-r--r--");
+
+        // then
+        assertThat(hasFailure(passing, "토큰 파일")).isFalse();
+        assertThat(hasFailure(failing, "토큰 파일")).isTrue();
+        assertThat(passing.output() + failing.output()).doesNotContain(secret);
+    }
+
+    @Test
+    void env가_없으면_토큰_파일은_실패로_세지_않고_건너뛴다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // when
+        Result result = preflight(temp, Map.of("ENV_FILE", temp.resolve("none.env").toString()));
+
+        // then
+        // .env 실패 하나로 보여 준다. 같은 원인을 둘로 세면 진짜 원인을 찾기 어렵다.
+        assertThat(hasFailure(result, ".env")).isTrue();
+        assertThat(hasFailure(result, "토큰 파일")).isFalse();
+    }
+
     private static Map<String, Path> brokenEnvFiles(Path temp) throws IOException {
         Map<String, Path> broken = new LinkedHashMap<>();
         broken.put("파일 없음", temp.resolve("none.env"));
@@ -567,6 +620,65 @@ class PreflightScriptTest {
                 "local 오버레이 포함",
                 brokenEnv(temp, "d", "prod.yml", "prod.yml:docker-compose.local.yml"));
         broken.put("권한 644", env(temp.resolve("e"), VALID_ENV, "rw-r--r--"));
+        return broken;
+    }
+
+    private static Path credentials(Path dir, String content, String permissions)
+            throws IOException {
+        Path file =
+                Files.writeString(Files.createDirectories(dir).resolve("cloudflare.ini"), content);
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString(permissions));
+        return file;
+    }
+
+    // 토큰 파일 줄만 바꾼 .env. 파일 이름은 폴더마다 cloudflare.ini다.
+    private static Path envWithCredentialsLine(Path temp, String dir, String line)
+            throws IOException {
+        return env(
+                temp.resolve(dir),
+                VALID_ENV.replace("CLOUDFLARE_CREDENTIALS_FILE=@CREDENTIALS@\n", line),
+                "rw-------");
+    }
+
+    // 토큰 파일을 name 폴더(.env 폴더 밖)에 만들어 가리키는 .env. env()가 .env 옆에 정상 cloudflare.ini를 만들어서 같은 폴더에 두면
+    // 변형 파일을 덮어쓰므로 폴더를 나눈다.
+    private static Path envWithCredentialsFile(
+            Path temp, String name, String content, String permissions) throws IOException {
+        Path file = credentials(temp.resolve("cred-" + name), content, permissions);
+        return envWithCredentialsLine(temp, name, "CLOUDFLARE_CREDENTIALS_FILE=" + file + "\n");
+    }
+
+    private static Result preflightWithCredentials(
+            Path temp, String name, String content, String permissions)
+            throws IOException, InterruptedException {
+        Path env = envWithCredentialsFile(temp.resolve("envs"), name, content, permissions);
+        return preflight(temp.resolve("run-" + name), Map.of("ENV_FILE", env.toString()));
+    }
+
+    private static Map<String, Path> brokenCredentialEnvs(Path temp) throws IOException {
+        Map<String, Path> broken = new LinkedHashMap<>();
+        broken.put("키 없음", envWithCredentialsLine(temp, "k", ""));
+        broken.put("빈 값", envWithCredentialsLine(temp, "v", "CLOUDFLARE_CREDENTIALS_FILE=\n"));
+        String missing = "CLOUDFLARE_CREDENTIALS_FILE=" + temp.resolve("m/no-such.ini") + "\n";
+        broken.put("없는 경로", envWithCredentialsLine(temp, "m", missing));
+        String folder = "CLOUDFLARE_CREDENTIALS_FILE=" + temp.resolve("d") + "\n";
+        broken.put("폴더", envWithCredentialsLine(temp, "d", folder));
+        String relative = "CLOUDFLARE_CREDENTIALS_FILE=cloudflare.ini\n";
+        broken.put("상대 경로", envWithCredentialsLine(temp, "r", relative));
+        broken.put(
+                "/dev/null",
+                envWithCredentialsLine(temp, "n", "CLOUDFLARE_CREDENTIALS_FILE=/dev/null\n"));
+        broken.putAll(brokenCredentialFileEnvs(temp));
+        return broken;
+    }
+
+    private static Map<String, Path> brokenCredentialFileEnvs(Path temp) throws IOException {
+        Map<String, Path> broken = new LinkedHashMap<>();
+        String token = "dns_cloudflare_api_token = x\n";
+        broken.put("권한 644", envWithCredentialsFile(temp, "p", token, "rw-r--r--"));
+        String noValue = "dns_cloudflare_api_token =\n";
+        broken.put("토큰 값이 없음", envWithCredentialsFile(temp, "e", noValue, "rw-------"));
+        broken.put("빈 파일", envWithCredentialsFile(temp, "z", "", "rw-------"));
         return broken;
     }
 
@@ -683,8 +795,14 @@ class PreflightScriptTest {
         env.putAll(scenario);
     }
 
+    // @CREDENTIALS@는 같은 폴더에 만든 정상 토큰 파일의 경로로 바뀐다. 토큰 파일을 따로 시험하는 쪽은 이 줄을 바꿔 쓴다.
     private static Path env(Path dir, String content, String permissions) throws IOException {
-        Path file = Files.writeString(Files.createDirectories(dir).resolve(".env"), content);
+        Path credentials =
+                credentials(dir, "dns_cloudflare_api_token = test-token-value\n", "rw-------");
+        Path file =
+                Files.writeString(
+                        Files.createDirectories(dir).resolve(".env"),
+                        content.replace("@CREDENTIALS@", credentials.toString()));
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString(permissions));
         return file;
     }
