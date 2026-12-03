@@ -153,8 +153,8 @@ nginx는 `tls-certs` 볼륨에 인증서가 없으면 뜨지 않는다. Let's En
    서버의 `docker compose` 플러그인이 배포 사용자 홈에만 있고 `.env`도 배포 사용자 소유라서 배포 사용자 권한으로 돌린다(2026-12-02에 이 방식으로 성공했다).
    성공하면 마지막에 `<도메인>-staging` 이름의 인증서 목록이 나온다. 이 과정에서 존에 `_acme-challenge` TXT 레코드가 잠깐 생겼다 지워진다.
 4. 같은 명령에서 `staging`을 `production`으로 바꿔 진짜 발급을 한다. 도메인 이름이 공개 인증서 투명성 로그에 영구히 남고, 같은 이름은 7일에 5번까지만 발급된다.
-5. 운영 발급이 끝나면 스크립트가 볼륨의 두 파일을 자동으로 점검한다(`ops/tls/check-cert.sh`: 파일이 있는지, 만료까지 14일 넘게 남았는지, 키가 인증서와 한 쌍인지, `TLS_DOMAIN` 이름이 있는지). 나중에 다시 보려면 `docker compose --profile tls run --rm -e TLS_DOMAIN=api.<도메인> --entrypoint sh certbot /hooks/check-cert.sh`를 돌린다. 사전 점검(`preflight`)은 서버에 아무것도 만들지 않는 규칙이라 볼륨 안을 읽지 못해서 이 점검이 따로 있다.
-6. 확인이 끝난 스테이징 인증서는 지운다: `docker compose -p gyeongjung exec certbot-renew certbot delete --cert-name api.<도메인>-staging --non-interactive`. 지우지 않으면 갱신 컨테이너가 그 인증서도 갱신 대상으로 보고 나중에 시험 서버로 갱신을 시도한다(서버에서 확인함: 처음 확인 때 "아직 갱신 시기가 아니다"로 건너뛰었다). 이름이 `-staging`으로 끝나는지 눈으로 확인하고 실행한다. 운영 인증서 이름을 쓰면 운영 인증서가 지워진다.
+5. 운영 발급이 끝나면 스크립트가 볼륨의 두 파일을 자동으로 점검한다(`ops/tls/check-cert.sh`: 파일이 있는지, 만료까지 14일 넘게 남았는지, 키가 인증서와 한 쌍인지, `TLS_DOMAIN` 이름이 있는지). 나중에 다시 보려면 `/opt/gyeongjung`에서 `sudo -H -u gyeongjung-deploy docker compose --profile tls run --rm -e TLS_DOMAIN=api.<도메인> --entrypoint sh certbot /hooks/check-cert.sh`를 돌린다(`docker compose`는 배포 사용자 권한으로 돌린다). 사전 점검(`preflight`)은 서버에 아무것도 만들지 않는 규칙이라 볼륨 안을 읽지 못해서 이 점검이 따로 있다.
+6. 확인이 끝난 스테이징 인증서는 지운다: `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec certbot-renew certbot delete --cert-name api.<도메인>-staging --non-interactive`(`/opt/gyeongjung`에서, 배포 사용자 권한으로). 지우지 않으면 갱신 컨테이너가 그 인증서도 갱신 대상으로 보고 나중에 시험 서버로 갱신을 시도한다(서버에서 확인함: 처음 확인 때 "아직 갱신 시기가 아니다"로 건너뛰었다). 이름이 `-staging`으로 끝나는지 눈으로 확인하고 실행한다. 운영 인증서 이름을 쓰면 운영 인증서가 지워진다.
 7. 서버 `.env`에 `CLOUDFLARE_CREDENTIALS_FILE=<토큰 파일의 절대 경로>`를 적는다. 배포가 `certbot-renew`를 띄우고, 이 값이 있어야 갱신이 된다.
 
 **갱신과 알림** (2026-12-02 서버에서 확인함: 갱신 컨테이너의 첫 실행, `--dry-run`, 강제 갱신 1회로 훅 → 볼륨 → nginx 재로드 → 만료 감시, 갱신 실패 알림 도착. 만료 30일 전에 저절로 시작되는 첫 자연 갱신은 2027-01-31 무렵이라 아직 확인 전)
