@@ -114,6 +114,16 @@ for service in $services; do
     if [ "$service" = api ]; then has_api=1; else others="$others $service"; fi
 done
 
+# 마운트한 설정 파일의 내용 해시를 서비스별 환경변수로 내보낸다. compose 파일이 이 값을 서비스 라벨로 달아서, 설정 파일 내용만 바뀐
+# 서비스도 `up -d`에서 다시 만들어진다(파일 하나를 마운트한 컨테이너는 파일이 바뀌어도 옛 내용을 보고, Grafana는 시작 때만 읽는다. #63).
+# 롤백도 같은 값으로 올린다. 되돌리는 것은 이미지이고 설정 파일은 서버에 있는 그대로다. 계산하지 못하면(마운트할 파일이 없음)
+# 아무것도 바꾸지 않고 멈춘다.
+if ! config_hashes=$(ops/config-hash.sh --env); then
+    echo "설정 파일의 해시를 계산하지 못해서 배포하지 않는다" >&2
+    exit 10
+fi
+while IFS= read -r line; do export "$line"; done <<< "$config_hashes"
+
 previous_app=$(running_image worker)
 previous_backup=$(running_image backup)
 

@@ -73,6 +73,9 @@ services:
   prometheus:
     image: prom/prometheus:v3.16.0
     <<: *shared-host
+    # 마운트한 설정 파일의 내용 해시(ops/config-hash.sh). 값이 바뀌면 compose가 설정이 바뀐 것으로 보고 이 서비스를 다시 만든다(#63).
+    labels:
+      gyeongjung.config-hash: ${CONFIG_HASH_PROMETHEUS:-}
     cpu_shares: 128
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -90,6 +93,9 @@ services:
   grafana:
     image: grafana/grafana-oss:13.0.2
     <<: *shared-host
+    # 마운트한 설정 파일의 내용 해시(prometheus와 같은 이유, #63)
+    labels:
+      gyeongjung.config-hash: ${CONFIG_HASH_GRAFANA:-}
     cpu_shares: 128
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?.env에 GRAFANA_ADMIN_PASSWORD를 설정한다}
@@ -115,6 +121,9 @@ services:
     profiles: ["proxy"]
     image: nginx:1.30.8-alpine
     <<: *shared-host
+    # 마운트한 설정 파일의 내용 해시(prometheus와 같은 이유, #63)
+    labels:
+      gyeongjung.config-hash: ${CONFIG_HASH_NGINX:-}
     cpu_shares: 512
     environment:
       # 한도는 설정 템플릿에 채워진다. 값을 바꾸면 컨테이너를 다시 만들어야 반영된다 (docker compose up -d nginx).
@@ -149,6 +158,9 @@ services:
     build: ./ops/backup
     image: ${BACKUP_IMAGE:-gyeongjung-backup}
     <<: *shared-host
+    # 마운트한 설정 파일의 내용 해시(prometheus와 같은 이유, #63)
+    labels:
+      gyeongjung.config-hash: ${CONFIG_HASH_BACKUP:-}
     cpu_shares: 128
     cap_drop: [ALL]
     entrypoint: ["bash", "/ops/backup/backup-loop.sh"]
@@ -243,6 +255,9 @@ services:
     profiles: ["tls-renew"]
     image: certbot/dns-cloudflare:v5.10.0
     <<: *shared-host
+    # 마운트한 설정 파일의 내용 해시(prometheus와 같은 이유, #63)
+    labels:
+      gyeongjung.config-hash: ${CONFIG_HASH_CERTBOT_RENEW:-}
     cpu_shares: 128
     entrypoint: ["sh", "/hooks/renew-loop.sh"]
     environment:
@@ -265,6 +280,9 @@ services:
   blackbox:
     image: prom/blackbox-exporter:v0.29.1
     <<: *shared-host
+    # 마운트한 설정 파일의 내용 해시(prometheus와 같은 이유, #63)
+    labels:
+      gyeongjung.config-hash: ${CONFIG_HASH_BLACKBOX:-}
     cpu_shares: 128
     command:
       - --config.file=/etc/blackbox/blackbox.yml
