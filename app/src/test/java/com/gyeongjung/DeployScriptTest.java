@@ -9,6 +9,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -57,6 +60,7 @@ class DeployScriptTest {
                     ;;
                   up)
                     echo "up APP_IMAGE=${APP_IMAGE:-} BACKUP_IMAGE=${BACKUP_IMAGE:-}" >> "$FAKE_STATE/events.log"
+                    { env | grep '^CONFIG_HASH_' | sort; echo "---"; } >> "$FAKE_STATE/hashes.log"
                     [ "${APP_IMAGE:-}" = "${FAKE_UP_FAIL_IMAGE:-none}" ] && exit 1
                     printf '%s' "${APP_IMAGE:-}" > "$FAKE_STATE/running_app"
                     printf '%s' "${BACKUP_IMAGE:-}" > "$FAKE_STATE/running_backup"
@@ -620,6 +624,83 @@ class DeployScriptTest {
         assertThat(result.events()).isEmpty();
     }
 
+    @Test
+    void 배포는_마운트된_설정_파일의_해시를_서비스별_환경변수로_compose에_넘긴다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        Path root = ConfigMounts.copyOps(temp.resolve("repo"));
+
+        // when
+        Result result = deployFrom(root, temp, Map.of(), NEW);
+
+        // then
+        // compose 파일이 이 값을 라벨로 달아서, 파일 내용만 바뀐 서비스도 다음 up -d에서 다시 만들어진다(#63).
+        assertThat(result.exitCode()).isZero();
+        Map<String, String> expected = ConfigMounts.hashEnvironment(root);
+        assertThat(expected).isNotEmpty();
+        assertThat(upHashes(temp)).containsExactly(expected);
+    }
+
+    @Test
+    void 설정_파일만_바뀐_배포는_그_서비스의_해시만_바꿔서_넘긴다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        Path root = ConfigMounts.copyOps(temp.resolve("repo"));
+        Path first = Files.createDirectories(temp.resolve("first"));
+        Path second = Files.createDirectories(temp.resolve("second"));
+        assertThat(deployFrom(root, first, Map.of(), OLD).exitCode()).isZero();
+        Path rules = root.resolve("ops/grafana/alerting/rules.yml");
+        Files.writeString(rules, Files.readString(rules) + "\n# 바뀜\n");
+
+        // when
+        Result result = deployFrom(root, second, Map.of(), NEW);
+
+        // then
+        assertThat(result.exitCode()).isZero();
+        Map<String, String> before = upHashes(first).get(0);
+        Map<String, String> after = upHashes(second).get(0);
+        Set<String> changed = new TreeSet<>();
+        before.forEach((name, hash) -> {
+            if (!hash.equals(after.get(name))) {
+                changed.add(name);
+            }
+        });
+        assertThat(changed).containsExactly("CONFIG_HASH_GRAFANA");
+    }
+
+    @Test
+    void 롤백할_때도_배포와_같은_해시로_올린다(@TempDir Path temp) throws IOException, InterruptedException {
+        // given
+        Path root = ConfigMounts.copyOps(temp.resolve("repo"));
+        runningOn(temp, OLD);
+
+        // when
+        Result result = deployFrom(root, temp, Map.of("FAKE_HEALTH_BAD_IMAGE", app(NEW)), NEW);
+
+        // then
+        // 되돌리는 것은 이미지이고 설정 파일은 서버에 있는 그대로다. 롤백이 해시를 비운 채로 올리면 설정이 낡았다고 보고 서비스를 다시 만든다.
+        assertThat(result.exitCode()).isEqualTo(20);
+        Map<String, String> expected = ConfigMounts.hashEnvironment(root);
+        assertThat(upHashes(temp)).containsExactly(expected, expected);
+    }
+
+    @Test
+    void 해시를_계산하지_못하면_아무것도_바꾸지_않고_10으로_끝난다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        Path root = ConfigMounts.copyOps(temp.resolve("repo"));
+        Files.delete(root.resolve("ops/prometheus/prometheus.yml"));
+        runningOn(temp, OLD);
+
+        // when
+        Result result = deployFrom(root, temp, Map.of(), NEW);
+
+        // then
+        // 이미지도 받지 않고 멈춘다. 마운트할 파일이 없는 채로 올리면 compose가 그 자리를 폴더로 만들어 서비스가 못 뜬다.
+        assertThat(result.exitCode()).isEqualTo(10);
+        assertThat(result.events()).isEmpty();
+    }
+
     private static String app(String tag) {
         return REGISTRY + "/gyeongjung-server:" + tag;
     }
@@ -657,6 +738,22 @@ class DeployScriptTest {
     }
 
     // 이미 해당 태그가 배포되어 mysql, worker, backup이 떠 있는 상태로 만든다.
+    // up이 불릴 때마다 그 시점에 환경변수로 넘어온 CONFIG_HASH_* 값들(호출 순서대로)
+    private static List<Map<String, String>> upHashes(Path temp) throws IOException {
+        List<Map<String, String>> calls = new ArrayList<>();
+        Map<String, String> current = new TreeMap<>();
+        for (String line : Files.readAllLines(temp.resolve("state/hashes.log"))) {
+            if (line.equals("---")) {
+                calls.add(current);
+                current = new TreeMap<>();
+            } else {
+                int equals = line.indexOf('=');
+                current.put(line.substring(0, equals), line.substring(equals + 1));
+            }
+        }
+        return calls;
+    }
+
     private static void runningOn(Path temp, String tag) throws IOException {
         Path state = Files.createDirectories(temp.resolve("state"));
         Files.writeString(state.resolve("running_app"), app(tag));
@@ -668,11 +765,18 @@ class DeployScriptTest {
 
     private static Result deploy(Path temp, Map<String, String> scenario, String... args)
             throws IOException, InterruptedException {
+        return deployFrom(RepositoryFiles.root(), temp, scenario, args);
+    }
+
+    // root 아래의 ops/deploy.sh를 돌린다. 설정 파일을 바꿔 가며 시험할 때 저장소 대신 복사본을 쓴다.
+    private static Result deployFrom(
+            Path root, Path temp, Map<String, String> scenario, String... args)
+            throws IOException, InterruptedException {
         Path state = prepareFakes(temp);
 
         List<String> command = new ArrayList<>();
         command.add("bash");
-        command.add(RepositoryFiles.root().resolve("ops/deploy.sh").toString());
+        command.add(root.resolve("ops/deploy.sh").toString());
         command.addAll(List.of(args));
         ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
         configure(builder.environment(), temp, scenario);
