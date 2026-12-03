@@ -1,6 +1,6 @@
 # 알림 대응 문서 (runbook)
 
-알림이 왔을 때 무엇을 보고 어떻게 조치하는지 적는다. 명령은 서버의 저장소 폴더에서 실행한다. 여기 적은 명령은 로컬에서 직접 실행해 확인했고, 서버에서 처음 쓰는 것은 첫 배포(#14)에서 한 번 더 확인한다. 알림을 새로 만드는 이슈(#10, #12, #31)는 자기 알림 섹션을 이 문서에 추가한다.
+알림이 왔을 때 무엇을 보고 어떻게 조치하는지 적는다. 명령은 서버의 저장소 폴더(`/opt/gyeongjung`)에서 실행한다. **서버에서는 `docker compose`를 배포 사용자 권한으로 돌린다**(`sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ...`). `docker compose` 플러그인이 배포 사용자 홈에만 있고 `.env`도 배포 사용자 소유라서 관리 계정에서는 그대로 실행되지 않는다(`docs/deploy.md` 2절과 7절). 아래의 `docker compose ...` 명령은 모두 이 접두를 붙여 실행한다. 여기 적은 명령은 로컬에서 직접 실행해 확인했다. 서버에서 실제로 돌려 확인한 것은 인증서와 갱신 컨테이너 쪽(`logs`, `exec certbot-renew certbot certificates`, `certbot renew --dry-run`과 `--force-renewal`, `certbot delete`), `up -d --no-deps --force-recreate prometheus`와 `grafana`, 엄격한 스모크(`ops/smoke.sh`)이고 나머지는 서버에서 확인하지 못했다. 알림을 새로 만드는 이슈(#10, #12, #31)는 자기 알림 섹션을 이 문서에 추가한다.
 
 ## 먼저 볼 곳
 - Grafana(`http://localhost:3000`, 서버에서는 SSH 터널)의 대시보드 **JVM과 호스트 개요**
