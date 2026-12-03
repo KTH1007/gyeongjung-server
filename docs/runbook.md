@@ -155,8 +155,46 @@
    시작한 뒤 `./ops/smoke.sh`로 상태를 확인한다.
 9. **꺼낸 파일을 지운다.** `rm /tmp/restore.sql.gz` (실제 데이터가 들어 있다)
 
+## 인증서와 Cloudflare 변경 절차 (#39)
+서버 파일을 바꾸는 변경은 저장소 PR, 관리 계정의 서버 저장소 갱신(`git pull`), 배포 순서다. 설정 파일만 바뀐 배포는 그 서비스만 다시 만든다(`docs/deploy.md`의 "설정 파일만 바뀐 배포"). 아래 명령은 서버의 저장소 폴더에서 위 머리말대로 `sudo -H -u gyeongjung-deploy`를 앞에 붙여 돌린다.
+
+### 서버 인증서를 교체(수동 갱신)한다
+언제: 갱신 실패 알림 뒤에 원인을 고쳤을 때, Cloudflare 토큰을 바꾼 뒤에 확인할 때, 갱신 경로를 점검할 때. 2026-12-02에 서버에서 같은 순서로 확인했다.
+1. 시험(인증서를 바꾸지 않는다, 스테이징 서버, 배포 훅은 돌지 않는다): `docker compose -p gyeongjung exec -T certbot-renew certbot renew --dry-run`. 모두 성공으로 끝나면 DNS 검증 경로가 된다.
+2. 교체(운영 발급 1회를 쓴다. Let's Encrypt는 같은 이름을 7일에 5번까지): `docker compose -p gyeongjung exec -T certbot-renew certbot renew --force-renewal`.
+3. 확인(배포 훅 → `tls-certs` 볼륨 → nginx 재로드 → 만료 감시 순서):
+   - `docker compose -p gyeongjung logs --tail 50 certbot-renew`에 훅이 성공한 기록이 있다.
+   - nginx가 파일 변경을 보고 재로드한 기록이 있다(최대 `CERT_RELOAD_INTERVAL`, 기본 600초 뒤): `docker compose -p gyeongjung logs --since 15m nginx`에 "인증서 파일이 바뀌어 nginx를 재로드했다".
+   - `docker compose -p gyeongjung exec -T certbot-renew certbot certificates`의 만료일이 새 값이다.
+   - 서버가 내주는 인증서의 남은 일수는 위 "서버 인증서 만료가 14일 이내"의 `blackbox` 조회로 본다(교체 직후 약 90일).
+
+### Cloudflare 대역 목록을 갱신한다
+언제: 월 1회 비교에서 차이가 나올 때, Cloudflare가 대역 변경을 알렸을 때. 지금 목록은 2026-12-03에 Cloudflare 공개 목록과 같았다(IPv4 15개, IPv6 7개).
+- **비교**(읽기 전용, 저장소가 있는 곳에서): `diff <(curl -s https://www.cloudflare.com/ips-v4/ | sort) <(grep -E '^\s*set_real_ip_from' ops/nginx/nginx.conf | awk '{print $2}' | tr -d ';' | grep -v ':' | sort)`. 출력이 없으면 같다. IPv6는 `https://www.cloudflare.com/ips-v6/`와 같은 방식으로 `grep ':'`로 비교한다.
+- **세 곳을 같이 맞춘다**: `ops/nginx/nginx.conf`의 `set_real_ip_from`(IPv4와 IPv6, 지금 22개), `ops/nginx/test/verify.sh`의 `expected_trust`(같은 목록, 정확히 비교한다), 오라클 보안 목록의 우리 8443 규칙(대역마다 하나, IPv4 15개이고 IPv6는 넣지 않았다).
+- **순서**: ① 저장소에서 `nginx.conf`와 `verify.sh`를 같이 고치고 `ops/nginx/test/verify.sh`를 통과시켜 PR로 머지한다. ② 오라클 보안 목록에 **새 대역의 8443 규칙을 먼저 추가**한다. ③ 서버 저장소를 갱신하고 배포한다(nginx가 다시 만들어지고 몇 초 이내로 끊긴다). ④ 배포가 끝난 뒤에 사라진 대역의 8443 규칙을 지운다. 새 규칙을 먼저 넣고 옛 규칙을 나중에 지워야 그 사이에 Cloudflare 일부 지점의 요청이 막히지 않는다(이 순서의 이유는 추론이고 직접 시험하지 않았다).
+- 오라클 보안 목록은 같은 서버의 이웃(모각작)과 공유한다. **우리 8443 규칙만 추가하거나 지우고 기존 이웃 규칙은 바꾸지 않는다.** 콘솔의 메뉴 이름은 이 문서가 확인한 것이 아니다.
+- 확인: 아래 "포트와 Origin Rule을 점검한다".
+
+### 포트와 Origin Rule을 점검한다
+- **Origin Rule**: Cloudflare 대시보드의 규칙 > Origin Rules에서 "api 호스트는 8443 포트로 전달"이 활성이고, 조건이 호스트가 `api.<도메인>`, 대상 포트가 8443인지 본다. 규칙이 없거나 꺼져 있으면 요청이 서버의 443(이웃)으로 가서 우리 응답이 아니다.
+- **연결 확인**: 서버 밖에서 `curl -s https://api.<도메인>/healthz`가 `ok`이면 Cloudflare, 8443, nginx가 이어진 것이다(nginx가 직접 답하므로 api가 없어도 `ok`다).
+- **우리 포트가 밖에서 닫혀 있는지**(서버 밖의 PC에서, Cloudflare가 아닌 주소에서): `for p in 8443 8088 8081 3000 9091; do nc -zw3 <서버 공개 IP> $p && echo "$p 열림(점검)" || echo "$p 닫힘(정상)"; done`. 서버의 22, 80, 443, 8080은 SSH와 이웃이 쓰는 포트라서 열려 있어도 정상이다(우리 것이 아니다). 서버 공개 IP는 이 저장소에 적지 않는다.
+- **서버 안에서**: `ss -tln`에서 우리 포트는 `0.0.0.0:8443`과 로컬 전용 `127.0.0.1:3000`, `127.0.0.1:8088`, `127.0.0.1:9091`이다.
+- **호스트 방화벽은 Docker가 공개한 포트를 걸러 주지 않는다**(2026-12-03 확인: nat의 `DOCKER` 체인이 8443을 컨테이너로 넘겨 `INPUT` 체인을 거치지 않는다). 8443을 지키는 것은 오라클 보안 목록뿐이라서 그 목록을 바꿀 때는 위 주의를 지킨다.
+
+### 서버의 Grafana에 접속하고 연락 지점을 시험한다
+- Grafana는 서버의 `127.0.0.1:3000`이라 SSH 터널로 접속한다. **로컬 개발 스택이 3000번을 쓰면 `localhost:3000`은 로컬 Grafana다**(알림 엔진이 꺼져 있어 Alerting 메뉴가 없다). 다른 로컬 포트로 연다: `ssh -L 13000:127.0.0.1:3000 <관리 계정>@<서버>` 뒤에 `http://localhost:13000`.
+- **연락 지점 시험**(Grafana 13, 2026-12-03 서버에서 확인: 응답 `success`, Discord 도착). 화면 대신 컨테이너 안에서 환경변수로 요청을 만들어 웹훅 주소가 명령과 화면에 나타나지 않는다. prod 채널로 `TestAlert`가 가므로 의도해서 한다(`docs/deploy.md`의 "시험과 점검에서 prod 디스코드 채널로 테스트 메시지를 보내지 않는다"의 예외다):
+  ```
+  docker compose -p gyeongjung exec -T grafana sh -c 'curl -s -u "admin:$GF_SECURITY_ADMIN_PASSWORD" -H "Content-Type: application/json" -X POST http://127.0.0.1:3000/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers/ZGlzY29yZA/test -d "{\"integration\":{\"type\":\"discord\",\"settings\":{\"url\":\"$DISCORD_WEBHOOK_URL\"}}}"'
+  ```
+  `ZGlzY29yZA`는 연락 지점 이름 `discord`를 base64url로 인코딩한 값이다. Grafana 13에서 옛 시험 주소(`/api/alertmanager/grafana/config/api/v1/receivers/test`)는 제거됐다. 이 시험은 `[환경]` 제목 형식을 쓰지 않는다. 오류 출력에 웹훅 주소(`discord.com/api/webhooks/...`)가 보이면 토큰 부분을 가리고 공유한다.
+- 규칙이 실제로 조건을 만나 울려서 Discord로 가는 경로는 서버 작업 트리에서만 규칙의 기준과 `for`를 바꿔 같은 태그로 재배포하고 되돌리는 방식으로 2026-12-03에 확인했다(절차와 결과는 이슈 #63).
+
 ## 정기 점검 (월 1회)
 - `docker compose exec backup ls -lt /backups | head`로 정기 백업이 6시간 간격으로 쌓이는지 본다.
 - 가장 최근 백업으로 `restore-drill.sh`를 돌려서 복원과 마이그레이션 적용이 되는지 본다.
 - `OFFSITE_URL`이 설정돼 있다면 서버 밖 저장소에도 최근 파일이 있는지 본다.
+- Cloudflare 대역 목록이 바뀌지 않았는지 비교한다(위 "Cloudflare 대역 목록을 갱신한다"의 비교 명령, 출력이 없으면 같다). 우리 포트가 밖에서 닫혀 있는지도 분기마다 본다(위 "포트와 Origin Rule을 점검한다").
 - `docker compose -p gyeongjung exec certbot-renew certbot certificates`로 서버 인증서의 만료일을 본다. 만료까지 30일 안쪽인데 갱신되지 않았다면 알림이 오기 전에 원인을 찾는다.
