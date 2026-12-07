@@ -599,6 +599,23 @@ class PreflightScriptTest {
     }
 
     @Test
+    void 심볼릭_링크가_가리키는_토큰_파일은_링크_대상의_권한으로_점검한다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        String content = "dns_cloudflare_api_token = x\n";
+
+        // when
+        Result tight = preflightWithLinkedCredentials(temp, "a", content, "rw-------");
+        Result loose = preflightWithLinkedCredentials(temp, "b", content, "rw-r--r--");
+
+        // then
+        // 링크 자체의 권한은 항상 lrwxrwxrwx다. 링크를 읽으면 600 파일을 가리키는 정상 설정도 막히고(발급 스크립트는 링크 대상을
+        // 검사해서 통과시킨다), 대상이 느슨한 것을 링크의 권한으로 잡는 것은 틀린 이유로 맞는 결과다(#70 리뷰).
+        assertThat(hasFailure(tight, "토큰 파일")).isFalse();
+        assertThat(hasFailure(loose, "토큰 파일")).isTrue();
+    }
+
+    @Test
     void env가_없으면_토큰_파일은_실패로_세지_않고_건너뛴다(@TempDir Path temp)
             throws IOException, InterruptedException {
         // when
@@ -652,6 +669,19 @@ class PreflightScriptTest {
             Path temp, String name, String content, String permissions)
             throws IOException, InterruptedException {
         Path env = envWithCredentialsFile(temp.resolve("envs"), name, content, permissions);
+        return preflight(temp.resolve("run-" + name), Map.of("ENV_FILE", env.toString()));
+    }
+
+    // 토큰 파일은 대상 폴더에 만들고, .env는 다른 폴더의 심볼릭 링크를 가리킨다.
+    private static Result preflightWithLinkedCredentials(
+            Path temp, String name, String content, String permissions)
+            throws IOException, InterruptedException {
+        Path target = credentials(temp.resolve("target-" + name), content, permissions);
+        Path link = Files.createDirectories(temp.resolve("link-" + name)).resolve("cloudflare.ini");
+        Files.createSymbolicLink(link, target);
+        Path env =
+                envWithCredentialsLine(
+                        temp.resolve("envs"), name, "CLOUDFLARE_CREDENTIALS_FILE=" + link + "\n");
         return preflight(temp.resolve("run-" + name), Map.of("ENV_FILE", env.toString()));
     }
 

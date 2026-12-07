@@ -166,8 +166,10 @@ check_cloudflare_credentials() {
         fail "토큰 파일" "$file 이(가) 파일이 아니거나 없다. 없는 경로는 compose가 폴더로 만들어 버리므로 배포 전에 파일을 먼저 만든다"
         return
     fi
+    # -L은 심볼릭 링크가 가리키는 파일의 권한을 읽는다. 링크 자체의 권한은 항상 lrwxrwxrwx이고, 발급 스크립트(ops/tls/issue-cert.sh)도
+    # 링크 대상을 검사한다.
     # shellcheck disable=SC2012
-    perm=$(ls -ld "$file" | cut -c1-10)
+    perm=$(ls -lLd "$file" | cut -c1-10)
     [ "${perm:4:6}" = "------" ] || problems="$problems 권한이 $perm (토큰이 담긴 파일이라 600이어야 한다);"
     if [ ! -r "$file" ]; then
         problems="$problems 읽을 수 없다;"
