@@ -19,6 +19,8 @@ export COMPOSE_PROFILES=proxy
 # nginx가 인증서 없이는 뜨지 않으므로 시험용 인증서를 만들어 둔다.
 export TEST_CERT_DIR=${TEST_CERT_DIR:-./ops/nginx/test/certs}
 bash ops/nginx/test/make-test-cert.sh "$TEST_CERT_DIR" api.gyeongjung.test || { echo "시험용 인증서를 만들지 못했다(호스트에 openssl 3이 필요하다)"; exit 1; }
+# 시험용 compose 파일이 nginx에 마운트하는 클라이언트 인증서 CA(Authenticated Origin Pulls, #39). 없으면 Docker가 그 자리에 폴더를 만든다.
+bash ops/nginx/test/make-test-aop.sh "$TEST_CERT_DIR" || { echo "시험용 클라이언트 인증서를 만들지 못했다"; exit 1; }
 # 모든 compose 호출에서 같은 값이어야 한다(값이 바뀌면 설정이 달라져 복제본이 교체 대상이 된다).
 export STUB_START_DELAY=${STUB_START_DELAY:-6}
 URL=http://127.0.0.1:8088

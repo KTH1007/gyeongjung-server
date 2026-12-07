@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # nginx 앞단 시험. 가짜 api 2개를 띄워서 라운드로빈, 장애 대응, 오류 응답, 헤더 전달, 실제 IP 복원,
-# 쓰기 요청 속도 제한, 동시 연결 제한, 한도 설정(환경변수), TLS(443), 인증서 교체, /actuator 차단을 확인한다.
+# 쓰기 요청 속도 제한, 동시 연결 제한, 한도 설정(환경변수), TLS(443), 인증서 교체, /actuator 차단, 클라이언트 인증서 확인(Authenticated Origin Pulls)을 확인한다.
 # 방문자 IP가 필요한 시험은 Cloudflare 대역 안의 주소를 가진 컨테이너(edge-client)가 보낸다. nginx의 신뢰 설정은 운영 그대로다.
 # 하나라도 실패하면 종료 코드 1로 끝난다. KEEP=1이면 끝난 뒤에도 컨테이너를 남긴다.
 set -uo pipefail
@@ -21,9 +21,16 @@ SPORT=8443
 export TEST_CERT_DIR=${TEST_CERT_DIR:-./ops/nginx/test/certs}
 CERT_DIR=$TEST_CERT_DIR
 bash ops/nginx/test/make-test-cert.sh "$CERT_DIR" "$SNAME" || { echo "시험용 인증서를 만들지 못했다(호스트에 openssl 3이 필요하다)"; exit 1; }
+# Authenticated Origin Pulls(#39) 시험용 CA와 클라이언트 인증서 두 벌(시험 nginx가 믿는 CA가 서명한 것, 다른 CA가 서명한 것).
+# nginx에는 CA의 공개 인증서만 마운트되고(시험용 compose 파일) 개인 키는 이 컴퓨터의 시험 폴더에만 있다.
+AOP_DIR=$CERT_DIR/aop
+OTHER_DIR=$CERT_DIR/aop-other
+bash ops/nginx/test/make-test-aop.sh "$CERT_DIR" || { echo "시험용 클라이언트 인증서를 만들지 못했다"; exit 1; }
 # 한도는 운영 기본값(쓰기 초당 5건·burst 20, IP당 동시 30개, 전체 400개)보다 작게 줘서 시험이 짧게 끝나게 하고,
 # 환경변수로 값이 바뀌는 것까지 함께 확인한다.
 export LIMIT_WRITE_RATE=2 LIMIT_WRITE_BURST=5 LIMIT_CONN_PER_IP=3 LIMIT_CONN_TOTAL=5
+# [12]~[17]은 클라이언트 인증서 없이 접속하므로 인증서가 없어도 받는 optional로 시작한다. 모드별 동작은 [18]이 바꿔 가며 확인한다.
+export AOP_VERIFY=optional
 HOLD_PIDS=""
 failures=0
 
@@ -402,6 +409,65 @@ if [ "$(metric "$out" probe_success)" = 1 ]; then pass "자체 서명 인증서�
 if [ -n "$seen" ] && [ "$(python3 -c "print(int(float('$seen')))")" = "$want" ]; then pass "읽은 만료일이 nginx가 내주는 인증서의 만료일과 같다 ($want)"; else fail "만료일이 다르다 (읽은 값: ${seen:-없음}, 기대: $want)"; fi
 http_out=$(probe "http://nginx:80/healthz")
 if [ "$(metric "$http_out" probe_success)" = 0 ]; then pass "HTTPS가 아니면 probe가 실패한다"; else fail "HTTP 주소인데 probe가 실패로 나오지 않았다: ${http_out:-응답 없음}"; fi
+
+echo "[18] Authenticated Origin Pulls (클라이언트 인증서 확인, #39)"
+# 시험 서버 인증서를 믿고 시험용 도메인으로 접속한다. 클라이언트 인증서를 내미는 세 가지 방식: 없음, 시험 nginx가 믿는 CA가 서명한 것, 다른 CA가 서명한 것.
+HTTPS_URL="https://$SNAME:$SPORT"
+aop_curl() { curl -s -m 10 --resolve "$SNAME:$SPORT:127.0.0.1" --cacert "$CERT_DIR/fullchain.pem" "$@"; }
+no_cert() { aop_curl "$@"; }
+our_cert() { aop_curl --cert "$AOP_DIR/client.pem" --key "$AOP_DIR/client.key" "$@"; }
+other_cert() { aop_curl --cert "$OTHER_DIR/client.pem" --key "$OTHER_DIR/client.key" "$@"; }
+# 사용: aop_status no_cert|our_cert|other_cert [경로]
+aop_status() { "$1" -o /dev/null -w '%{http_code}' "$HTTPS_URL${2:-/healthz}"; }
+# 요청 한 번의 접근 로그 줄을 낸다. /healthz는 로그를 끄므로 api로 가는 /로 보내고, 응답의 요청 ID로 줄을 찾는다.
+aop_log() {
+    local rid; rid=$("$1" -D - -o /dev/null "$HTTPS_URL/" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-request-id"{print $2}')
+    if [ -z "$rid" ]; then echo "(응답에 요청 ID가 없다)"; return; fi
+    log_line "$rid"
+}
+# nginx를 주어진 모드로 새로 만들고 응답할 때까지 기다린다(설정 템플릿은 컨테이너가 시작할 때 채워진다). 모드를 비우면 compose의 기본값이 적용된다.
+set_mode() {
+    if [ -n "$1" ]; then AOP_VERIFY=$1 $DC up -d --force-recreate --no-deps nginx > /dev/null 2>&1
+    else env -u AOP_VERIFY $DC up -d --force-recreate --no-deps nginx > /dev/null 2>&1; fi
+    for _ in $(seq 1 30); do
+        [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "$URL/healthz")" = 200 ] && return 0
+        sleep 1
+    done
+    return 1
+}
+
+set_mode "" || fail "기본 설정으로 nginx가 뜨지 않는다"
+mode=$(directive ssl_verify_client); ca_in_conf=$(directive ssl_client_certificate)
+if [ "$mode" = optional ]; then pass "기본 모드는 optional이다 (인증서가 없어도 받고 결과만 기록한다)"; else fail "기본 모드가 optional이 아니다: ${mode:-없음}"; fi
+if [ "$ca_in_conf" = /etc/nginx/origin-pull-ca.pem ]; then pass "클라이언트 인증서를 확인하는 CA는 /etc/nginx/origin-pull-ca.pem이다"; else fail "CA 경로가 다르다: ${ca_in_conf:-없음}"; fi
+
+set_mode optional || fail "optional로 nginx가 뜨지 않는다"
+if [ "$(aop_status no_cert)" = 200 ]; then pass "optional: 인증서가 없어도 200이다"; else fail "optional: 인증서가 없을 때 200이 아니다: $(aop_status no_cert)"; fi
+if [ "$(aop_status our_cert)" = 200 ]; then pass "optional: 믿는 CA가 서명한 인증서로도 200이다"; else fail "optional: 믿는 CA의 인증서로 200이 아니다: $(aop_status our_cert)"; fi
+# optional은 "인증서가 없는 것"만 봐준다. 내밀었는데 믿는 CA의 것이 아니면 거절한다.
+if [ "$(aop_status other_cert)" = 400 ]; then pass "optional: 다른 CA가 서명한 인증서는 400으로 거절한다"; else fail "optional: 다른 CA의 인증서가 거절되지 않았다: $(aop_status other_cert)"; fi
+line=$(aop_log our_cert)
+if echo "$line" | grep -Eq ' cvr=(9|10) cv=SUCCESS$'; then pass "로그에 인증 결과 SUCCESS와 인증서 남은 일수(9~10일)가 남는다"; else fail "믿는 CA의 인증서 요청 로그가 다르다: ${line:-로그 없음}"; fi
+line=$(aop_log no_cert)
+# nginx는 값이 없는 변수를 빈 문자열이 아니라 -로 찍는다.
+if echo "$line" | grep -Eq ' cvr=- cv=NONE$'; then pass "로그에 인증서가 없는 요청은 cv=NONE으로 남는다"; else fail "인증서 없는 요청 로그가 다르다: ${line:-로그 없음}"; fi
+line=$(aop_log other_cert)
+if echo "$line" | grep -q ' cv=FAILED'; then pass "로그에 믿지 않는 CA의 인증서는 cv=FAILED로 남는다"; else fail "다른 CA 인증서 요청 로그가 다르다: ${line:-로그 없음}"; fi
+
+set_mode on || fail "on으로 nginx가 뜨지 않는다"
+if [ "$(aop_status no_cert)" = 400 ]; then pass "on: 인증서가 없으면 400으로 거절한다 (/healthz도 마찬가지)"; else fail "on: 인증서 없는 요청이 거절되지 않았다: $(aop_status no_cert)"; fi
+if [ "$(aop_status no_cert /)" = 400 ]; then pass "on: 인증서가 없으면 api로 가는 경로도 400이다"; else fail "on: 인증서 없는 요청이 api 경로에서 거절되지 않았다: $(aop_status no_cert /)"; fi
+if [ "$(aop_status our_cert)" = 200 ] && [ "$(aop_status our_cert /)" = 200 ]; then pass "on: 믿는 CA가 서명한 인증서로는 200이다"; else fail "on: 믿는 CA의 인증서로 200이 아니다 (/healthz $(aop_status our_cert), / $(aop_status our_cert /))"; fi
+if [ "$(aop_status other_cert)" = 400 ]; then pass "on: 다른 CA가 서명한 인증서는 400으로 거절한다"; else fail "on: 다른 CA의 인증서가 거절되지 않았다: $(aop_status other_cert)"; fi
+# 포트 80은 TLS가 아니라 인증서를 볼 수 없다. 운영자 접속(127.0.0.1)과 Docker 헬스체크가 쓰는 경로라 영향이 없어야 한다.
+if [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$URL/healthz")" = 200 ]; then pass "on: 포트 80(운영자와 헬스체크용)은 영향받지 않는다"; else fail "on: 포트 80 /healthz가 200이 아니다"; fi
+# blackbox probe는 클라이언트 인증서를 내밀지 못하므로 on에서는 400을 받아 probe_success가 0이 된다. 알림 규칙이 보는 만료일 지표는 그대로여야 한다.
+out=$(probe "https://nginx:443/healthz"); want=$(not_after "$CERT_DIR/fullchain.pem"); seen=$(metric "$out" probe_ssl_earliest_cert_expiry)
+if [ "$(metric "$out" probe_success)" = 0 ]; then pass "on: 인증서 없이 접속하는 blackbox probe는 실패(probe_success 0)로 나온다"; else fail "on: probe_success가 0이 아니다: '$(metric "$out" probe_success)' (HTTP 상태 $(metric "$out" probe_http_status_code))"; fi
+if [ -n "$seen" ] && [ "$(python3 -c "print(int(float('$seen')))")" = "$want" ]; then pass "on: probe가 실패해도 만료일 지표는 서버 인증서의 만료일과 같다 ($want)"; else fail "on: 만료일 지표가 다르거나 없다 (읽은 값: ${seen:-없음}, 기대: $want)"; fi
+
+set_mode off || fail "off로 nginx가 뜨지 않는다"
+if [ "$(aop_status no_cert)" = 200 ]; then pass "off: 인증서를 요구하지 않는다 (문제가 생겼을 때 끄는 용도)"; else fail "off: 인증서 없는 요청이 200이 아니다: $(aop_status no_cert)"; fi
 
 if [ "$failures" -eq 0 ]; then
     echo "nginx 시험 통과"
