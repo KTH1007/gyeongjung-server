@@ -44,6 +44,15 @@ server {
     ssl_certificate     /etc/nginx/certs/fullchain.pem;
     ssl_certificate_key /etc/nginx/certs/privkey.pem;
 
+    # Authenticated Origin Pulls(#39): Cloudflare가 접속할 때 내미는 클라이언트 인증서를 우리 CA로 확인한다. 오라클 보안 목록은 Cloudflare 대역
+    # 전체를 허용하는데 이 대역은 고객 모두가 공유하므로, 다른 고객이 자기 영역을 우리 서버로 향하게 하면 우리 영역의 보호(WAF, 속도 제한 규칙)를
+    # 거치지 않고 여기에 닿는다. 우리 영역의 Cloudflare만 이 인증서를 가진다. 서버에는 CA의 공개 인증서만 있고 개인 키는 없다.
+    # 모드(AOP_VERIFY): on은 인증서가 없거나 믿는 CA의 것이 아니면 400, optional은 인증서가 없는 연결만 받고(내밀었는데 믿는 CA의 것이
+    # 아니면 400) 결과를 로그($ssl_client_verify)에만 남긴다, off는 확인하지 않는다. TLS 연결에만 적용되므로 포트 80은 영향이 없다.
+    # 값이 잘못되면 nginx가 뜨지 않는다. 서버 .env로 바꿀 수 있어서 문제가 생기면 off나 optional로 되돌린다.
+    ssl_client_certificate /etc/nginx/origin-pull-ca.pem;
+    ssl_verify_client ${AOP_VERIFY};
+
     # 어느 응답이든 요청 ID가 한 번만 붙게 nginx가 직접 붙이고 업스트림 값은 숨긴다.
     add_header X-Request-ID $request_id always;
     add_header Retry-After $retry_after always;

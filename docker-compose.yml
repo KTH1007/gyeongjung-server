@@ -131,8 +131,11 @@ services:
       LIMIT_WRITE_BURST: ${LIMIT_WRITE_BURST:-20}
       LIMIT_CONN_PER_IP: ${LIMIT_CONN_PER_IP:-30}
       LIMIT_CONN_TOTAL: ${LIMIT_CONN_TOTAL:-400}
-      # LIMIT_로 시작하는 변수만 채운다. 의도하지 않은 환경변수가 설정에 섞이지 않게 한다.
-      NGINX_ENVSUBST_FILTER: ^LIMIT_
+      # Authenticated Origin Pulls(#39)의 클라이언트 인증서 확인 모드: on, optional, off. 1단계는 optional(인증서가 없어도 받고 로그에만 남김)이고
+      # Cloudflare 경유 요청이 모두 SUCCESS인 것을 확인한 뒤 2단계에서 on으로 올린다. 서버 .env의 AOP_VERIFY로 덮어쓸 수 있다(문제가 생기면 off).
+      AOP_VERIFY: ${AOP_VERIFY:-optional}
+      # LIMIT_와 AOP_로 시작하는 변수만 채운다. 의도하지 않은 환경변수가 설정에 섞이지 않게 한다.
+      NGINX_ENVSUBST_FILTER: ^(LIMIT|AOP)_
       # 인증서 파일이 바뀌었는지 확인하는 주기(초). 바뀌었으면 nginx를 스스로 재로드한다(ops/nginx/docker-entrypoint.d).
       CERT_RELOAD_INTERVAL: ${CERT_RELOAD_INTERVAL:-600}
     ports:
@@ -141,6 +144,8 @@ services:
       - ./ops/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./ops/nginx/templates:/etc/nginx/templates:ro
       - ./ops/nginx/errors:/usr/share/nginx/errors:ro
+      # 클라이언트 인증서(Authenticated Origin Pulls, #39)를 확인하는 CA의 공개 인증서. 개인 키는 서버에 두지 않는다.
+      - ./ops/nginx/origin-pull-ca.pem:/etc/nginx/origin-pull-ca.pem:ro
       # 인증서와 키. nginx는 읽기만 한다(발급과 갱신은 따로 둘 갱신 컨테이너가 쓴다).
       - tls-certs:/etc/nginx/certs:ro
       - ./ops/nginx/docker-entrypoint.d/40-reload-on-cert-change.sh:/docker-entrypoint.d/40-reload-on-cert-change.sh:ro

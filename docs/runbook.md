@@ -78,7 +78,7 @@
   docker compose -p gyeongjung exec certbot-renew certbot certificates
   docker compose -p gyeongjung exec nginx wget -q -O - 'http://blackbox:9115/probe?module=tls_expiry&target=https://nginx:443/healthz' | grep -E 'probe_success|probe_ssl_earliest_cert_expiry'
   ```
-  마지막 줄의 만료일은 epoch 초이고, `probe_success`가 1이면 nginx의 HTTPS가 응답한다는 뜻이다.
+  마지막 줄의 만료일은 epoch 초이고, `probe_success`가 1이면 nginx의 HTTPS가 응답한다는 뜻이다. **클라이언트 인증서 확인(`AOP_VERIFY`, 아래 "클라이언트 인증서(Authenticated Origin Pulls)")이 `on`이면 이 probe는 클라이언트 인증서를 내밀 수 없어 nginx가 400으로 거절하므로 `probe_success`가 0이다.** 그래도 만료일은 그대로 나오고(2026-12-07 `verify.sh`에서 실제 blackbox로 확인) 이 알림 규칙은 만료일만 쓰므로 `on`에서는 만료일만 본다.
 - **조치**: 위 `ps`에서 멈춘 서비스를 먼저 살린다. `certbot-renew`가 멈췄으면 `docker compose -p gyeongjung up -d certbot-renew`, `blackbox`가 멈췄으면(요약이 "지표가 없습니다"일 때) `docker compose -p gyeongjung up -d blackbox`, `nginx`가 멈췄으면 `docker compose -p gyeongjung up -d nginx`. nginx가 인증서 오류로 시작하지 못하면(`docker compose -p gyeongjung logs --tail 100 nginx`) 그 오류를 먼저 고친다. 볼륨의 인증서는 `docker compose -p gyeongjung --profile tls run --rm -e TLS_DOMAIN=api.<도메인> --entrypoint sh certbot /hooks/check-cert.sh`로 점검하고, 파일이 없거나 짝이 맞지 않으면 `docs/deploy.md` 7절대로 다시 발급한다. 그다음 로그에서 갱신이 실패하는 원인(아래 "인증서 갱신에 실패했다")을 고친 뒤 `docker compose -p gyeongjung exec certbot-renew certbot renew`로 직접 갱신한다. 갱신 시기가 아니면(만료까지 30일 넘게 남음) 아무 일도 하지 않는다. 갱신되면 nginx가 10분 안에 스스로 재로드하고, 급하면 `docker compose -p gyeongjung exec nginx nginx -s reload`. 갱신된 뒤 알림이 몇 분 안에 해소되는지 본다.
 
 ### 방문자용(Cloudflare) 인증서 만료가 10일 이내 (`edge-tls-cert-expiry`, 10분 지속)
@@ -188,6 +188,32 @@
 - **서버 안에서**: `ss -tln`에서 우리 포트는 `0.0.0.0:8443`과 로컬 전용 `127.0.0.1:3000`, `127.0.0.1:8088`, `127.0.0.1:9091`이다.
 - **호스트 방화벽은 Docker가 공개한 포트를 걸러 주지 않는다**(2026-12-03 확인: nat의 `DOCKER` 체인이 8443을 컨테이너로 넘겨 `INPUT` 체인을 거치지 않는다). 8443을 지키는 것은 오라클 보안 목록뿐이라서 그 목록을 바꿀 때는 위 주의를 지킨다.
 
+### 클라이언트 인증서(Authenticated Origin Pulls)를 켜고 관리한다
+- **무엇을 막나**: 오라클 보안 목록은 8443을 Cloudflare 대역에서 온 연결만 받게 하는데 이 대역은 Cloudflare 고객 모두가 공유한다. 다른 고객이 자기 영역을 이 서버로 향하게 하면 우리 영역의 보호(WAF, 속도 제한 규칙)를 거치지 않고 nginx에 닿는다. 그래서 우리 영역의 Cloudflare만 내미는 클라이언트 인증서(영역 단위 AOP, 우리 CA가 서명)를 nginx가 요구한다. 서버에는 CA의 공개 인증서(`ops/nginx/origin-pull-ca.pem`)만 있고 **클라이언트 인증서의 개인 키는 서버에 두지 않는다.** 앱 자체의 보안은 아니고, 우회 요청에도 nginx의 IP별 속도 제한과 동시 연결 제한은 그대로 걸린다.
+- **모드**(`AOP_VERIFY`, 기본값은 `docker-compose.yml`, 서버 `.env`가 우선): `on`은 인증서가 없거나 믿는 CA의 것이 아니면 400, `optional`은 인증서가 **없는** 연결만 받고(내밀었는데 믿는 CA의 것이 아니면 400) 결과를 접근 로그에 남기며, `off`는 확인하지 않는다. TLS 연결에만 적용되므로 포트 80(운영자 접속과 Docker 헬스체크)은 영향이 없다. 값이 잘못되면 nginx가 뜨지 않는다.
+- **처음 켜는 순서** (잘못되면 `api` 전체가 거절되므로 `optional`로 먼저 확인한다):
+  1. 로컬에서(서버가 아님) 인증서를 만든다:
+     ```
+     bash ops/tls/make-origin-pull-cert.sh ~/gyeongjung-aop
+     ```
+     폴더는 저장소 밖이어야 하고 비어 있어야 한다(기존 키를 덮어쓰지 않는다). 출력에 CA와 클라이언트 인증서의 SHA256 지문과 만료일이 나온다(클라이언트 인증서는 기본 730일, CA는 3650일). macOS 기본 openssl(LibreSSL 3.3.6)로도 같은 인증서가 만들어진다(2026-12-07, OpenSSL 3으로 확장과 검증을 확인). 개인 키(`ca.key`, `client.key`)는 이 폴더 밖과 저장소와 채팅에 두지 않는다.
+  2. `ca.pem`만 `ops/nginx/origin-pull-ca.pem`으로 복사해 PR로 머지하고, 서버에서 `git pull` 뒤 배포한다. 기본 모드가 `optional`이라 아직 아무것도 막지 않고, 설정 파일 해시(#63)로 nginx만 다시 만들어진다.
+  3. Cloudflare Notifications에서 AOP 인증서 만료 알림을 켠다(공식 문서: 만료 30일 전과 14일 전에 알림이 간다). 알림 이름은 문서에 적혀 있지 않으니 화면에서 찾는다. 도착하는지는 확인한 적이 없다.
+  4. Cloudflare에 `client.pem`과 `client.key`를 올리고 영역 단위 AOP를 켠다. API 토큰(권한 `SSL and Certificates Write`, 이 영역으로 제한)은 **로컬 터미널에 직접 입력하고 채팅, 저장소, 서버에 남기지 않으며** 끝나면 지운다. 공식 API 참조의 호출은 `POST /zones/{zone_id}/origin_tls_client_auth`(본문 `certificate`, `private_key`)와 `PUT /zones/{zone_id}/origin_tls_client_auth/settings`(본문 `{"enabled": true}`)이고 대시보드(Origin Server > Authenticated Origin Pulls > Zone-level)로도 된다. 공식 문서에는 인증서를 여러 개 올릴 수 있는지, 올리면 기존 것을 대체하는지가 적혀 있지 않으므로 하나만 올린다.
+  5. `optional`에서 확인한다. Cloudflare를 거쳐 api 주소의 `/` 같은 경로를 한 번 요청한 뒤(`/healthz`는 접근 로그를 끄므로 쓸 수 없다) 서버에서:
+     ```
+     docker compose -p gyeongjung logs --since 10m nginx | grep -o 'cvr=[0-9-]* cv=[A-Za-z]*' | sort | uniq -c
+     ```
+     Cloudflare를 거친 요청은 모두 `cv=SUCCESS`이고 `cvr`는 클라이언트 인증서의 남은 일수여야 한다. `cv=NONE`은 인증서 없이 온 연결(서버 안의 직접 접속 등), `cv=FAILED`는 믿는 CA의 것이 아닌 인증서다.
+  6. `on`으로 올린다. 기본값을 `${AOP_VERIFY:-on}`으로 바꾸는 PR을 머지해 배포한다(같은 PR에서 `ops/nginx/test/verify.sh`와 `NginxTemplateVariablesTest`가 기대하는 기본값도 고친다). 서버에서 인증서 없이 `curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8443/healthz`가 400이고, 서버 밖에서 `https://api.<도메인>/healthz`와 `/`는 계속 200이어야 한다. Cloudflare가 우리 인증서를 내밀어야만 통과하므로 이 200이 "인증서가 있으면 통과한다"의 증거이고, 서버 안에서 인증서를 내밀어 보려면 개인 키를 서버에 올려야 해서 하지 않는다.
+- **문제가 생기면 끈다**: 서버 `.env`에 `AOP_VERIFY=off`(또는 `optional`)를 적고 `docker compose -p gyeongjung up -d nginx`로 nginx만 다시 만든다. `.env`의 값이 기본값보다 우선한다. 되돌린 뒤 원인(클라이언트 인증서 만료, Cloudflare 쪽 AOP가 꺼짐 등)을 찾는다.
+- **만료 감시**: 클라이언트 인증서가 만료되면 Cloudflare에서 nginx로 가는 요청이 모두 거절된다. 이 인증서는 서버 밖의 Cloudflare가 내밀어서 서버의 blackbox로는 볼 수 없고 Grafana 알림도 없다. 대신 ① Cloudflare의 만료 알림(30일 전, 14일 전) ② 서버에서 Cloudflare가 실제로 내미는 인증서의 남은 일수를 접근 로그로 본다(월 1회 정기 점검, 60일 미만이면 교체):
+  ```
+  docker compose -p gyeongjung logs --since 1h nginx | grep -o 'cvr=[0-9]*' | sort -u
+  ```
+  로그 기반 자동 알림은 로그 모니터링(#73)에서 다룬다.
+- **교체**: 새 CA와 새 클라이언트 인증서를 위 1번처럼 새 폴더에 만든다. `ops/nginx/origin-pull-ca.pem`에 **새 `ca.pem`을 옛 것 뒤에 이어 붙여** 두 CA를 함께 믿게 하고 PR로 배포한다(nginx는 이어 붙인 파일의 CA를 모두 믿는다. 2026-12-07 로컬 nginx로 두 CA의 클라이언트는 200, 번들에 없는 CA와 인증서 없음은 400임을 확인했다. 이 PR에서 `OriginPullCaFileTest`의 "인증서 하나만" 기대를 둘로 고친다). 그다음 Cloudflare에 새 클라이언트 인증서를 올린다. Cloudflare가 인증서를 동시에 여러 개 갖는지, 교체하는 순간 끊기는지는 공식 문서에 없으므로 처음 교체할 때 위 5번 로그(`cvr`가 새 값으로 바뀌고 `cv=SUCCESS`)로 확인한다. 모두 새 인증서로 바뀌면 옛 CA를 파일에서 지운다. 어긋나면 위 "문제가 생기면 끈다".
+
 ### 서버의 Grafana에 접속하고 웹훅을 시험한다
 - Grafana는 서버의 `127.0.0.1:3000`이라 SSH 터널로 접속한다. **로컬 개발 스택이 3000번을 쓰면 `localhost:3000`은 로컬 Grafana다**(알림 엔진이 꺼져 있어 Alerting 메뉴가 없다). 다른 로컬 포트로 연다: `ssh -L 13000:127.0.0.1:3000 <관리 계정>@<서버>` 뒤에 `http://localhost:13000`.
 - **환경변수 웹훅 시험**(Grafana 13, 2026-12-03 서버에서 확인: 응답 `success`, Discord 도착). 이 요청은 컨테이너의 `$DISCORD_WEBHOOK_URL`로 새 연동을 만들어 보내므로 **그 웹훅이 Grafana의 Discord 발송으로 동작하는지**를 확인하고, 저장된 연락 지점의 설정(제목 형식 등)은 쓰지 않는다. 저장된 연동의 `uid`만 주는 방식은 저장된 웹훅 주소를 가져오지 못해 실패한다(Grafana 13.0.2 로컬에서 확인: `could not find webhook url property in settings`). 저장된 연락 지점은 같은 환경변수에서 프로비저닝되어 보통 같은 값이고, 저장된 연락 지점이 실제로 동작하는지는 아래의 규칙이 울리는 시험으로 확인한다. 화면 대신 컨테이너 안에서 환경변수로 요청을 만들어 웹훅 주소가 명령과 화면에 나타나지 않는다. prod 채널로 `TestAlert`가 가므로 의도해서 한다(`docs/deploy.md`의 "시험과 점검에서 prod 디스코드 채널로 테스트 메시지를 보내지 않는다"의 예외다):
@@ -203,3 +229,4 @@
 - `OFFSITE_URL`이 설정돼 있다면 서버 밖 저장소에도 최근 파일이 있는지 본다.
 - Cloudflare 대역 목록이 바뀌지 않았는지 비교한다(위 "Cloudflare 대역 목록을 갱신한다"의 비교 명령, 출력이 없으면 같다). 우리 포트가 밖에서 닫혀 있는지도 분기마다 본다(위 "포트와 Origin Rule을 점검한다").
 - `docker compose -p gyeongjung exec certbot-renew certbot certificates`로 서버 인증서의 만료일을 본다. 만료까지 30일 안쪽인데 갱신되지 않았다면 알림이 오기 전에 원인을 찾는다.
+- 클라이언트 인증서(Authenticated Origin Pulls)의 남은 일수를 본다(위 "클라이언트 인증서(Authenticated Origin Pulls)를 켜고 관리한다"의 만료 감시 명령). 60일 미만이면 교체한다.

@@ -16,7 +16,7 @@ paths_of() {
     case $1 in
         prometheus) echo ops/prometheus/prometheus.yml ;;
         grafana) echo ops/grafana/provisioning/datasources ops/grafana/provisioning/dashboards ops/grafana/dashboards ops/grafana/alerting ;;
-        nginx) echo ops/nginx/nginx.conf ops/nginx/templates ops/nginx/errors ops/nginx/docker-entrypoint.d/40-reload-on-cert-change.sh ;;
+        nginx) echo ops/nginx/nginx.conf ops/nginx/templates ops/nginx/errors ops/nginx/docker-entrypoint.d/40-reload-on-cert-change.sh ops/nginx/origin-pull-ca.pem ;;
         backup) echo ops/backup ;;
         certbot-renew) echo ops/tls/deploy-hook.sh ops/tls/renew-loop.sh ;;
         blackbox) echo ops/prometheus/blackbox.yml ;;
