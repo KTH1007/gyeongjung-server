@@ -162,11 +162,16 @@
 언제: 갱신 실패 알림 뒤에 원인을 고쳤을 때, Cloudflare 토큰을 바꾼 뒤에 확인할 때, 갱신 경로를 점검할 때. 2026-12-02에 서버에서 같은 순서로 확인했다.
 1. 시험(인증서를 바꾸지 않는다, 스테이징 서버, 배포 훅은 돌지 않는다): `docker compose -p gyeongjung exec -T certbot-renew certbot renew --dry-run`. 모두 성공으로 끝나면 DNS 검증 경로가 된다.
 2. 교체(운영 발급 1회를 쓴다. Let's Encrypt는 같은 이름을 7일에 5번까지): `docker compose -p gyeongjung exec -T certbot-renew certbot renew --force-renewal`.
-3. 확인(배포 훅 → `tls-certs` 볼륨 → nginx 재로드 → 만료 감시 순서):
-   - 2번 명령의 출력 끝에 훅의 `인증서를 볼륨에 넣었다: ... (nginx 재로드는 따로 한다)`가 있다. 훅 출력은 `exec`를 실행한 그 화면에 나오고 `docker compose logs`에는 나오지 않는다(`logs`는 컨테이너의 주 명령인 12시간마다 도는 자동 갱신 루프의 출력만 보여 준다). 출력을 놓쳤다고 2번을 다시 하지 않는다(같은 이름은 7일에 5번까지). 아래 두 확인으로 본다.
-   - nginx가 파일 변경을 보고 재로드한 기록이 있다(최대 `CERT_RELOAD_INTERVAL`, 기본 600초 뒤): `docker compose -p gyeongjung logs --since 15m nginx`에 "인증서 파일이 바뀌어 nginx를 재로드했다".
-   - `docker compose -p gyeongjung exec -T certbot-renew certbot certificates`의 만료일이 새 값이다.
-   - 서버가 내주는 인증서의 남은 일수는 위 "서버 인증서 만료가 14일 이내"의 `blackbox` 조회로 본다(교체 직후 약 90일).
+3. 확인(배포 훅 → `tls-certs` 볼륨 → nginx 재로드 → 만료 감시 순서). **볼륨의 파일이 certbot의 최신 인증서와 같은지를 직접 비교하는 것이 핵심**이고 나머지는 보조다. certbot은 훅을 돌리기 전에 새 인증서를 저장하므로 훅이 볼륨에 넣지 못해도 `certbot certificates`와 아래 만료일은 새 값처럼 보인다.
+   - 2번 명령의 출력 끝에 훅의 `인증서를 볼륨에 넣었다: ... (nginx 재로드는 따로 한다)`가 있다. 훅 출력은 `exec`를 실행한 그 화면에 나오고 `docker compose logs`에는 나오지 않는다(`logs`는 컨테이너의 주 명령인 12시간마다 도는 자동 갱신 루프의 출력만 보여 준다). 출력을 놓쳤다고 2번을 다시 하지 않는다(같은 이름은 7일에 5번까지). 아래 비교로 본다.
+   - **볼륨이 최신 인증서와 같은지 비교한다**(갱신 루프가 매 주기에 쓰는 것과 같은 `cmp` 비교, 2026-12-07에 로컬의 같은 certbot 이미지에서 같음, 체인이 옛것, 키가 옛것, 볼륨이 빔 네 경우를 돌려 확인함). `<도메인>`은 `docker compose -p gyeongjung exec -T certbot-renew certbot certificates`에 나오는 인증서 이름(`api.<도메인>`)이다:
+     ```
+     docker compose -p gyeongjung exec -T certbot-renew sh -c 'cmp -s /etc/letsencrypt/live/api.<도메인>/fullchain.pem /certs/fullchain.pem && cmp -s /etc/letsencrypt/live/api.<도메인>/privkey.pem /certs/privkey.pem && echo "볼륨이 최신 인증서와 같다" || echo "다르다: 훅이 볼륨에 넣지 못했다"'
+     ```
+     "다르다"이면 `docker compose -p gyeongjung restart certbot-renew`로 갱신 컨테이너를 다시 시작한다. 시작하자마자 이 비교를 하고 다르면 다시 넣는다. 넣지 못하면 알림이 오고 원인은 위 "새 인증서는 받았지만 볼륨에 넣지 못했다"로 본다. 갱신 컨테이너가 돌고 있으면 다음 주기(12시간 안)에도 스스로 알리지만, 거짓 통과를 보고 멈추지 않도록 여기서 직접 본다.
+   - nginx가 파일 변경을 보고 재로드한 기록이 있다(최대 `CERT_RELOAD_INTERVAL`, 기본 600초 뒤): `docker compose -p gyeongjung logs --since 15m nginx`에 "인증서 파일이 바뀌어 nginx를 재로드했다". **15분 안에 앞선 교체가 없었을 때만** 이번 교체의 증거다(있었다면 그 기록일 수 있다).
+   - 보조: `docker compose -p gyeongjung exec -T certbot-renew certbot certificates`의 만료일이 새 값이다. 이 값은 certbot이 저장한 기록이라 훅이 실패해도 새 값이다.
+   - 보조: 서버가 내주는 인증서의 남은 일수는 위 "서버 인증서 만료가 14일 이내"의 `blackbox` 조회로 본다(교체 직후 약 90일). 같은 날 발급된 인증서끼리는 구별되지 않는다.
 
 ### Cloudflare 대역 목록을 갱신한다
 언제: 월 1회 비교에서 차이가 나올 때, Cloudflare가 대역 변경을 알렸을 때. 지금 목록은 2026-12-03에 Cloudflare 공개 목록과 같았다(IPv4 15개, IPv6 7개).
