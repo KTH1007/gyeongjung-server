@@ -156,21 +156,21 @@
 9. **꺼낸 파일을 지운다.** `rm /tmp/restore.sql.gz` (실제 데이터가 들어 있다)
 
 ## 인증서와 Cloudflare 변경 절차 (#39)
-서버 파일을 바꾸는 변경은 저장소 PR, 관리 계정의 서버 저장소 갱신(`git pull`), 배포 순서다. 설정 파일만 바뀐 배포는 그 서비스만 다시 만든다(`docs/deploy.md`의 "설정 파일만 바뀐 배포"). 아래 명령은 서버의 저장소 폴더에서 위 머리말대로 `sudo -H -u gyeongjung-deploy`를 앞에 붙여 돌린다.
+서버 파일을 바꾸는 변경은 저장소 PR, 관리 계정의 서버 저장소 갱신(`git pull`), 배포 순서다. 설정 파일만 바뀐 배포는 그 서비스만 다시 만든다(`docs/deploy.md`의 "설정 파일만 바뀐 배포"). 아래 `docker compose` 명령은 서버의 저장소 폴더에서 위 머리말대로 `sudo -H -u gyeongjung-deploy`를 앞에 붙여 돌린다. 대역 비교와 포트 확인(`curl`, `diff`, `nc`)은 `sudo`를 붙이지 않는다. `sudo`는 프로세스 치환(`<(...)`)에 쓰이는 파일 설명자를 닫아서(sudoers의 `closefrom` 기본값) `diff`가 입력을 열지 못한다.
 
 ### 서버 인증서를 교체(수동 갱신)한다
 언제: 갱신 실패 알림 뒤에 원인을 고쳤을 때, Cloudflare 토큰을 바꾼 뒤에 확인할 때, 갱신 경로를 점검할 때. 2026-12-02에 서버에서 같은 순서로 확인했다.
 1. 시험(인증서를 바꾸지 않는다, 스테이징 서버, 배포 훅은 돌지 않는다): `docker compose -p gyeongjung exec -T certbot-renew certbot renew --dry-run`. 모두 성공으로 끝나면 DNS 검증 경로가 된다.
 2. 교체(운영 발급 1회를 쓴다. Let's Encrypt는 같은 이름을 7일에 5번까지): `docker compose -p gyeongjung exec -T certbot-renew certbot renew --force-renewal`.
 3. 확인(배포 훅 → `tls-certs` 볼륨 → nginx 재로드 → 만료 감시 순서):
-   - `docker compose -p gyeongjung logs --tail 50 certbot-renew`에 훅이 성공한 기록이 있다.
+   - 2번 명령의 출력 끝에 훅의 `인증서를 볼륨에 넣었다: ... (nginx 재로드는 따로 한다)`가 있다. 훅 출력은 `exec`를 실행한 그 화면에 나오고 `docker compose logs`에는 나오지 않는다(`logs`는 컨테이너의 주 명령인 12시간마다 도는 자동 갱신 루프의 출력만 보여 준다). 출력을 놓쳤다고 2번을 다시 하지 않는다(같은 이름은 7일에 5번까지). 아래 두 확인으로 본다.
    - nginx가 파일 변경을 보고 재로드한 기록이 있다(최대 `CERT_RELOAD_INTERVAL`, 기본 600초 뒤): `docker compose -p gyeongjung logs --since 15m nginx`에 "인증서 파일이 바뀌어 nginx를 재로드했다".
    - `docker compose -p gyeongjung exec -T certbot-renew certbot certificates`의 만료일이 새 값이다.
    - 서버가 내주는 인증서의 남은 일수는 위 "서버 인증서 만료가 14일 이내"의 `blackbox` 조회로 본다(교체 직후 약 90일).
 
 ### Cloudflare 대역 목록을 갱신한다
 언제: 월 1회 비교에서 차이가 나올 때, Cloudflare가 대역 변경을 알렸을 때. 지금 목록은 2026-12-03에 Cloudflare 공개 목록과 같았다(IPv4 15개, IPv6 7개).
-- **비교**(읽기 전용, 저장소가 있는 곳에서): `diff <(curl -s https://www.cloudflare.com/ips-v4/ | sort) <(grep -E '^\s*set_real_ip_from' ops/nginx/nginx.conf | awk '{print $2}' | tr -d ';' | grep -v ':' | sort)`. 출력이 없으면 같다. IPv6는 `https://www.cloudflare.com/ips-v6/`와 같은 방식으로 `grep ':'`로 비교한다.
+- **비교**(읽기 전용, `sudo` 없이 저장소가 있는 곳에서): `list=$(curl -fsS https://www.cloudflare.com/ips-v4/) && [ -n "$list" ] && diff <(printf '%s\n' "$list" | sort) <(grep -E '^\s*set_real_ip_from' ops/nginx/nginx.conf | awk '{print $2}' | tr -d ';' | grep -v ':' | sort)`. **출력이 없고 종료 코드가 0이면 같다.** `curl: ...` 오류가 나오면 목록을 받지 못한 것이라 비교하지 않았다(받지 못한 채 비교하면 기존 대역이 모두 사라진 것처럼 보인다). 2026-12-03에 정상, 호스트 오류(종료 코드 6), HTTP 404(종료 코드 56)를 모두 로컬에서 돌려 확인했다. IPv6는 `https://www.cloudflare.com/ips-v6/`와 `grep ':'`(`grep -v ':'` 대신)로 같은 방식으로 비교한다.
 - **세 곳을 같이 맞춘다**: `ops/nginx/nginx.conf`의 `set_real_ip_from`(IPv4와 IPv6, 지금 22개), `ops/nginx/test/verify.sh`의 `expected_trust`(같은 목록, 정확히 비교한다), 오라클 보안 목록의 우리 8443 규칙(대역마다 하나, IPv4 15개이고 IPv6는 넣지 않았다).
 - **순서**: ① 저장소에서 `nginx.conf`와 `verify.sh`를 같이 고치고 `ops/nginx/test/verify.sh`를 통과시켜 PR로 머지한다. ② 오라클 보안 목록에 **새 대역의 8443 규칙을 먼저 추가**한다. ③ 서버 저장소를 갱신하고 배포한다(nginx가 다시 만들어지고 몇 초 이내로 끊긴다). ④ 배포가 끝난 뒤에 사라진 대역의 8443 규칙을 지운다. 새 규칙을 먼저 넣고 옛 규칙을 나중에 지워야 그 사이에 Cloudflare 일부 지점의 요청이 막히지 않는다(이 순서의 이유는 추론이고 직접 시험하지 않았다).
 - 오라클 보안 목록은 같은 서버의 이웃(모각작)과 공유한다. **우리 8443 규칙만 추가하거나 지우고 기존 이웃 규칙은 바꾸지 않는다.** 콘솔의 메뉴 이름은 이 문서가 확인한 것이 아니다.
@@ -183,9 +183,9 @@
 - **서버 안에서**: `ss -tln`에서 우리 포트는 `0.0.0.0:8443`과 로컬 전용 `127.0.0.1:3000`, `127.0.0.1:8088`, `127.0.0.1:9091`이다.
 - **호스트 방화벽은 Docker가 공개한 포트를 걸러 주지 않는다**(2026-12-03 확인: nat의 `DOCKER` 체인이 8443을 컨테이너로 넘겨 `INPUT` 체인을 거치지 않는다). 8443을 지키는 것은 오라클 보안 목록뿐이라서 그 목록을 바꿀 때는 위 주의를 지킨다.
 
-### 서버의 Grafana에 접속하고 연락 지점을 시험한다
+### 서버의 Grafana에 접속하고 웹훅을 시험한다
 - Grafana는 서버의 `127.0.0.1:3000`이라 SSH 터널로 접속한다. **로컬 개발 스택이 3000번을 쓰면 `localhost:3000`은 로컬 Grafana다**(알림 엔진이 꺼져 있어 Alerting 메뉴가 없다). 다른 로컬 포트로 연다: `ssh -L 13000:127.0.0.1:3000 <관리 계정>@<서버>` 뒤에 `http://localhost:13000`.
-- **연락 지점 시험**(Grafana 13, 2026-12-03 서버에서 확인: 응답 `success`, Discord 도착). 화면 대신 컨테이너 안에서 환경변수로 요청을 만들어 웹훅 주소가 명령과 화면에 나타나지 않는다. prod 채널로 `TestAlert`가 가므로 의도해서 한다(`docs/deploy.md`의 "시험과 점검에서 prod 디스코드 채널로 테스트 메시지를 보내지 않는다"의 예외다):
+- **환경변수 웹훅 시험**(Grafana 13, 2026-12-03 서버에서 확인: 응답 `success`, Discord 도착). 이 요청은 컨테이너의 `$DISCORD_WEBHOOK_URL`로 새 연동을 만들어 보내므로 **그 웹훅이 Grafana의 Discord 발송으로 동작하는지**를 확인하고, 저장된 연락 지점의 설정(제목 형식 등)은 쓰지 않는다. 저장된 연동의 `uid`만 주는 방식은 저장된 웹훅 주소를 가져오지 못해 실패한다(Grafana 13.0.2 로컬에서 확인: `could not find webhook url property in settings`). 저장된 연락 지점은 같은 환경변수에서 프로비저닝되어 보통 같은 값이고, 저장된 연락 지점이 실제로 동작하는지는 아래의 규칙이 울리는 시험으로 확인한다. 화면 대신 컨테이너 안에서 환경변수로 요청을 만들어 웹훅 주소가 명령과 화면에 나타나지 않는다. prod 채널로 `TestAlert`가 가므로 의도해서 한다(`docs/deploy.md`의 "시험과 점검에서 prod 디스코드 채널로 테스트 메시지를 보내지 않는다"의 예외다):
   ```
   docker compose -p gyeongjung exec -T grafana sh -c 'curl -s -u "admin:$GF_SECURITY_ADMIN_PASSWORD" -H "Content-Type: application/json" -X POST http://127.0.0.1:3000/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers/ZGlzY29yZA/test -d "{\"integration\":{\"type\":\"discord\",\"settings\":{\"url\":\"$DISCORD_WEBHOOK_URL\"}}}"'
   ```
