@@ -206,7 +206,7 @@
      ```
      Cloudflare를 거친 요청은 모두 `cv=SUCCESS`이고 `cvr`는 클라이언트 인증서의 남은 일수여야 한다. `cv=NONE`은 인증서 없이 온 연결(서버 안의 직접 접속 등), `cv=FAILED`는 믿는 CA의 것이 아닌 인증서다.
   6. `on`으로 올린다. 기본값을 `${AOP_VERIFY:-on}`으로 바꾸는 PR을 머지해 배포한다(같은 PR에서 `ops/nginx/test/verify.sh`와 `NginxTemplateVariablesTest`가 기대하는 기본값도 고친다). 서버에서 인증서 없이 `curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8443/healthz`가 400이고, 서버 밖에서 `https://api.<도메인>/healthz`와 `/`는 계속 200이어야 한다. Cloudflare가 우리 인증서를 내밀어야만 통과하므로 이 200이 "인증서가 있으면 통과한다"의 증거이고, 서버 안에서 인증서를 내밀어 보려면 개인 키를 서버에 올려야 해서 하지 않는다.
-- **문제가 생기면 끈다**: 서버 `.env`에 `AOP_VERIFY=off`(또는 `optional`)를 적고 `docker compose -p gyeongjung up -d nginx`로 nginx만 다시 만든다. `.env`의 값이 기본값보다 우선한다. 되돌린 뒤 원인(클라이언트 인증서 만료, Cloudflare 쪽 AOP가 꺼짐 등)을 찾는다.
+- **문제가 생기면 끈다**: 서버 `.env`에 `AOP_VERIFY=off`를 적고 `docker compose -p gyeongjung up -d nginx`로 nginx만 다시 만든다. `.env`의 값이 기본값보다 우선한다. `optional`은 Cloudflare가 인증서를 **내밀지 않을 때**(영역의 AOP가 꺼진 경우 등)만 풀어 준다. 내민 인증서가 만료됐거나 믿는 CA의 것이 아니면 `optional`에서도 400이라 `off`여야 한다(2026-12-08 로컬 nginx에서 만료된 클라이언트 인증서가 `optional`은 400, `off`는 200임을 확인함). 되돌린 뒤 원인(클라이언트 인증서 만료, Cloudflare 쪽 AOP가 꺼짐 등)을 찾는다.
 - **만료 감시**: 클라이언트 인증서가 만료되면 Cloudflare에서 nginx로 가는 요청이 모두 거절된다. 이 인증서는 서버 밖의 Cloudflare가 내밀어서 서버의 blackbox로는 볼 수 없고 Grafana 알림도 없다. 대신 ① Cloudflare의 만료 알림(30일 전, 14일 전) ② 서버에서 Cloudflare가 실제로 내미는 인증서의 남은 일수를 접근 로그로 본다(월 1회 정기 점검, 60일 미만이면 교체):
   ```
   docker compose -p gyeongjung logs --since 1h nginx | grep -o 'cvr=[0-9]*' | sort -u

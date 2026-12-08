@@ -428,7 +428,8 @@ aop_log() {
 # nginx를 주어진 모드로 새로 만들고 응답할 때까지 기다린다(설정 템플릿은 컨테이너가 시작할 때 채워진다). 모드를 비우면 compose의 기본값이 적용된다.
 set_mode() {
     if [ -n "$1" ]; then AOP_VERIFY=$1 $DC up -d --force-recreate --no-deps nginx > /dev/null 2>&1
-    else env -u AOP_VERIFY $DC up -d --force-recreate --no-deps nginx > /dev/null 2>&1; fi
+    # 빈 값은 .env의 AOP_VERIFY보다 우선하고 compose의 ${AOP_VERIFY:-optional}에서는 값이 없는 것으로 보여 기본값이 쓰인다. env -u로 지우면 compose가 .env를 읽는다.
+    else AOP_VERIFY= $DC up -d --force-recreate --no-deps nginx > /dev/null 2>&1; fi
     for _ in $(seq 1 30); do
         [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "$URL/healthz")" = 200 ] && return 0
         sleep 1

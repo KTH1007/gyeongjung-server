@@ -130,6 +130,29 @@ class OriginPullCertScriptTest {
     }
 
     @Test
+    void 읽을_수_없는_폴더에는_만들지_않고_2로_끝난다(@TempDir Path temp) throws IOException, InterruptedException {
+        // given
+        Path dir = Files.createDirectories(temp.resolve("aop"));
+        Path existing = Files.writeString(dir.resolve("ca.key"), "소중한 기존 키");
+        // 쓰기와 실행만 되고 읽기는 안 되는 폴더. 목록을 못 읽는 것을 "비어 있다"로 착각하면 기존 키를 덮어쓴다(PR #77 리뷰).
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("-wx------"));
+        ProcessOutput run;
+        try {
+            // when
+            run = script(dir);
+        } finally {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+        }
+
+        // then
+        assertThat(run.exitCode()).as(run.output()).isEqualTo(2);
+        assertThat(Files.readString(existing)).isEqualTo("소중한 기존 키");
+        try (Stream<Path> files = Files.list(dir)) {
+            assertThat(files.count()).isEqualTo(1);
+        }
+    }
+
+    @Test
     void 출력에는_개인_키_내용이_없고_지문과_만료일이_있다(@TempDir Path temp) throws IOException, InterruptedException {
         // given
         Path dir = temp.resolve("aop");
