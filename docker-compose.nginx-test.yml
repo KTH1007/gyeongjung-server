@@ -1,6 +1,8 @@
 # 시험 전용. 진짜 api가 없는 동안 nginx 앞단을 검증하려고 가짜 api를 2개 띄운다.
 # 서비스 이름을 계획 2의 진짜 api와 같은 `api`로 두어서 nginx 설정이 그대로 재사용된다.
-# 사용: docker compose -f docker-compose.yml -f docker-compose.nginx-test.yml --profile proxy up -d
+# 사용: 먼저 시험용 인증서를 만든다(없으면 nginx가 못 뜬다: 서버 인증서와, 클라이언트 인증서를 확인하는 CA).
+#   bash ops/nginx/test/make-test-cert.sh ops/nginx/test/certs api.gyeongjung.test && bash ops/nginx/test/make-test-aop.sh ops/nginx/test/certs
+#   docker compose -f docker-compose.yml -f docker-compose.nginx-test.yml --profile proxy up -d
 services:
   api:
     profiles: ["proxy"]

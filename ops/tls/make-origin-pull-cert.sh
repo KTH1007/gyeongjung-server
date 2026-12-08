@@ -28,10 +28,10 @@ for days in "$client_days" "$ca_days"; do
 done
 # CA가 먼저 만료되면 그 아래 클라이언트 인증서도 못 쓴다.
 [ "$ca_days" -gt "$client_days" ] || { echo "CA 유효 일수($ca_days)는 클라이언트($client_days)보다 길어야 한다" >&2; exit 2; }
-# 기존 키를 덮어쓰면 이미 Cloudflare에 올린 인증서와 짝이 어긋난다.
-if [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2> /dev/null)" ]; then
-    echo "비어 있지 않은 폴더에는 만들지 않는다: $dir" >&2
-    exit 2
+# 기존 키를 덮어쓰면 이미 Cloudflare에 올린 인증서와 짝이 어긋난다. 목록을 읽지 못하는 폴더(읽기 권한 없음)도 비어 있다고 보지 않는다.
+if [ -e "$dir" ]; then
+    listing=$(ls -A "$dir" 2> /dev/null) || { echo "폴더의 목록을 읽을 수 없다: $dir" >&2; exit 2; }
+    [ -z "$listing" ] || { echo "비어 있지 않은 폴더에는 만들지 않는다: $dir" >&2; exit 2; }
 fi
 
 # 새로 만드는 파일은 소유자만 읽는다. 공개 인증서만 아래에서 풀어 준다.
