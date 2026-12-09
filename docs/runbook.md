@@ -139,16 +139,16 @@
 - **CI가 보지 못하는 오류**(서버 `.env`의 잘못된 값, 서버의 인증서 파일)는 배포한 뒤에야 드러나서 이 절차가 필요하다.
 
 ## 느린 쿼리와 느린 요청 찾기 (#72)
-느린 쿼리를 사후에 찾는 방법이다. MySQL이 `SLOW_QUERY_SECONDS`(기본 1초)를 넘긴 쿼리를 `mysql` 컨테이너의 `/var/lib/mysql-files/slow.log`에 기록한다. 이 파일은 DB 데이터와 따로 `mysql-slowlog` 볼륨에 있고, `slowlog-rotate`가 20MB를 넘으면 `slow.log.1`, `slow.log.2`로 회전한다. 보관본은 2개까지 14일 동안만 남아서 전체가 약 60MB를 넘지 않는다(`SLOWLOG_MAX_MB`, `SLOWLOG_KEEP`, `SLOWLOG_MAX_AGE_DAYS`로 바꾼다). 평소처럼 느린 쿼리가 드물면 20MB에 못 미쳐서 14일이 지난 보관본만 지워진다.
+느린 쿼리를 사후에 찾는 방법이다. MySQL이 `SLOW_QUERY_SECONDS`(기본 1초)를 넘긴 쿼리를 `mysql` 컨테이너의 `/var/lib/mysql-files/slow.log`에 기록한다. 이 파일은 DB 데이터와 따로 `mysql-slowlog` 볼륨에 있고, `slowlog-rotate`가 20MB를 넘으면 `slow.log.1`, `slow.log.2`로 회전한다. 보관본은 2개까지 14일 동안만 남는다(`SLOWLOG_MAX_MB`, `SLOWLOG_KEEP`, `SLOWLOG_MAX_AGE_DAYS`로 바꾼다). 전체 약 60MB는 목표이고 **보장된 상한은 아니다**: 확인 주기(기본 5분) 사이에 기준을 넘어 자란 파일은 통째로 보관본이 되고, 복사하는 동안 임시 파일이 하나 더 생긴다. 느린 쿼리만 기록하면 5분 사이에 늘어나는 양이 풀 5개 기준 1MB 안팎이라는 추정이지만(실측 아님), 모든 쿼리를 기록하면 훨씬 넘을 수 있다. 평소처럼 느린 쿼리가 드물면 20MB에 못 미쳐서 14일이 지난 보관본만 지워진다.
 
 아래 명령은 서버의 저장소 폴더에서 `sudo -H -u gyeongjung-deploy`를 앞에 붙여 돌린다. 로컬 MySQL로 확인한 명령이고 서버에서는 실행해 본 적이 없다. 파일은 `mysql` 사용자 소유(권한 640)지만 `docker compose exec`가 root라서 읽힌다.
 - **최근 기록**: `docker compose -p gyeongjung exec -T mysql tail -n 50 /var/lib/mysql-files/slow.log`
 - **가장 느린 것 5개의 시간**: `docker compose -p gyeongjung exec -T mysql sh -c "grep '^# Query_time' /var/lib/mysql-files/slow.log | sort -k3 -rn | head -5"`. 쿼리 본문은 그 시간 줄 뒤에 있으니 `tail`로 보거나 `grep -A3 'Query_time: <시간>'`으로 찾는다.
 - **파일 크기와 보관본**: `docker compose -p gyeongjung exec -T mysql ls -l /var/lib/mysql-files`
-- **회전 상태**: `docker compose -p gyeongjung logs --tail 20 slowlog-rotate`(회전하거나 지울 때마다 한 줄이 남는다). 지금 바로 한 번 회전하려면 `docker compose -p gyeongjung exec -T slowlog-rotate bash /ops/mysql/slowlog-rotate.sh --once`(크기가 기준 아래면 아무것도 하지 않는다).
+- **회전 상태**: `docker compose -p gyeongjung logs --tail 20 slowlog-rotate`(회전하거나 지울 때마다 한 줄이 남는다). 지금 바로 한 번 확인시키려면 `docker compose -p gyeongjung restart slowlog-rotate`(시작하자마자 한 번 확인한다. 시험으로 확인했고 서버에서는 실행해 본 적이 없다). 돌고 있는 서비스에 `exec`로 수동 회전을 겹치지 않는다: 잠금이 없어서 같은 파일을 동시에 바꾸고 직전 보관본을 덮어쓸 수 있다.
 
 **기준 1초는 측정 전 시작값이다.** api의 쿼리 타임아웃 계획(2초, #65)보다 낮아야 api 쿼리가 기록된다(2초 이상으로 잡으면 api 쿼리는 하나도 안 남는다). 그 안에서 1초는 2초 한도의 절반이라는 판단이고 실제 쿼리 시간으로 정한 값이 아니다. MySQL 기본값은 10초다. 폴링(#9)과 api가 돌아서 실제 시간이 모이면 분포를 보고 조정한다.
-- **기준을 바꾸는 방법**: 서버 `.env`에 `SLOW_QUERY_SECONDS=<초>`를 적고 `docker compose -p gyeongjung up -d mysql`로 mysql을 다시 만든다(DB가 잠깐 멈춘다). **앱 계정으로는 `SET GLOBAL long_query_time`을 못 한다.** 로컬에서 `ERROR 1227`(`SYSTEM_VARIABLES_ADMIN` 권한 필요)을 확인했고, 서버 root 비밀번호는 매번 임의라 쓸 수 없다. 모든 쿼리의 시간 분포를 보려면 `SLOW_QUERY_SECONDS=0`으로 잠깐 다시 만들고 끝나면 `.env`에서 지운다. 0이면 모든 쿼리가 기록되어 20MB가 빨리 차고 보관본 2개(약 60MB)만 남으므로 오래 켜 두지 않는다.
+- **기준을 바꾸는 방법**: 서버 `.env`에 `SLOW_QUERY_SECONDS=<초>`를 적고 `docker compose -p gyeongjung up -d mysql`로 mysql을 다시 만든다(DB가 잠깐 멈춘다). **앱 계정으로는 `SET GLOBAL long_query_time`을 못 한다.** 로컬에서 `ERROR 1227`(`SYSTEM_VARIABLES_ADMIN` 권한 필요)을 확인했고, 서버 root 비밀번호는 매번 임의라 쓸 수 없다. 모든 쿼리의 시간 분포를 보려면 `SLOW_QUERY_SECONDS=0`으로 잠깐 다시 만들고, 끝나면 `.env`에서 지운 뒤 **같은 명령으로 mysql을 다시 만든다**(지우기만 하면 실행 중인 mysql은 0초 기준을 계속 쓴다). 0이면 모든 쿼리가 기록되어 20MB가 빨리 차고 보관본 2개(약 60MB)만 남으며, 확인 주기 5분 사이에 20MB를 훨씬 넘길 수 있으므로 `SLOWLOG_CHECK_SECONDS`를 줄이거나 짧게만 켠다.
 - **쿼리 타임아웃과의 관계(#65)**: 쿼리 타임아웃(`DB_QUERY_TIMEOUT_MS`, worker 30초, api는 2초로 덮어쓸 계획)은 오래 걸리는 쿼리를 끊고, 슬로우 로그는 끝난 쿼리의 걸린 시간을 기록한다. `KILL QUERY`로 끊긴 쿼리도 걸린 시간으로 남는 것은 로컬에서 확인했다(2초쯤에 끊은 쿼리가 `Query_time: 2.154815`로 기록됨). 앱의 쿼리 타임아웃이 같은 방식으로 끊는지는 이번에 확인하지 않았다.
 - **기록이 안 보이면**: 기준을 넘는 쿼리가 없는 것이 가장 흔하다. 파일이 아예 없으면 `docker compose -p gyeongjung exec -T mysql ls -l /var/lib/mysql-files`로 확인하고, `docker compose -p gyeongjung ps slowlog-rotate`로 회전 서비스가 떠 있는지 본다.
 

@@ -262,7 +262,7 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 | Prometheus 데이터 | 1GB(15일과 1GB 중 먼저) | `docker-compose.yml`의 `--storage.tsdb.retention.*` |
 | 앱 로그(worker 볼륨) | 1GB(14일) | `application.yml`의 `total-size-cap` |
 | Docker 컨테이너 로그 | 컨테이너당 30MB(10MB x 3개), 서비스 11개로 최대 약 330MB | `x-logging` |
-| MySQL 슬로우 로그 | 파일 3개(20MB x 3)와 14일, 최대 약 60MB | `slowlog-rotate`(`SLOWLOG_*`). MySQL에는 크기 제한이 없어 밖에서 회전시킨다(#72) |
+| MySQL 슬로우 로그 | 회전 기준 20MB x 파일 3개와 14일(목표 약 60MB, 보장된 상한은 아님) | `slowlog-rotate`(`SLOWLOG_*`). 확인 주기(5분) 사이에 자란 만큼과 복사하는 동안의 임시 파일이 더해진다. MySQL에는 크기 제한이 없어 밖에서 회전시킨다(#72) |
 | 서버 안 백업 | 14일치 | `BACKUP_RETENTION_DAYS`. 지금은 DB가 작아 몇 KB이고 DB가 커지면 (하루 4번 + 배포 때) x 14일 x 덤프 크기 |
 | 우리 이미지 | 서버와 백업 이미지 각 최신 2개, 약 2.6GB | `ops/prune-images.sh`. 크기는 이슈 기록 기준(서버 약 442MB, 백업 약 880MB) |
 | MySQL, Grafana 데이터 | **상한 없음** | 데이터가 늘면 `disk-low` 알림(여유 15% 미만, 45G 기준 약 6.7GB)과 월 점검으로 본다 |
