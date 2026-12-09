@@ -132,8 +132,9 @@ services:
       LIMIT_CONN_PER_IP: ${LIMIT_CONN_PER_IP:-30}
       LIMIT_CONN_TOTAL: ${LIMIT_CONN_TOTAL:-400}
       # Authenticated Origin Pulls(#39)의 클라이언트 인증서 확인 모드: on, optional, off. 1단계는 optional(인증서가 없어도 받고 로그에만 남김)이고
-      # Cloudflare 경유 요청이 모두 SUCCESS인 것을 확인한 뒤 2단계에서 on으로 올린다. 서버 .env의 AOP_VERIFY로 덮어쓸 수 있다(문제가 생기면 off).
-      AOP_VERIFY: ${AOP_VERIFY:-optional}
+      # 2026-12-08 서버에서 optional로 Cloudflare 경유 요청이 모두 SUCCESS인 것을 확인한 뒤 기본값을 on으로 올렸다. 서버 .env의 AOP_VERIFY로 덮어쓸 수 있다(문제가 생기면 off).
+      # 새 환경에서 Cloudflare에 인증서를 올리기 전에 배포하면 api가 전부 400이 되므로 그때는 .env에 AOP_VERIFY=optional을 먼저 적는다(docs/runbook.md).
+      AOP_VERIFY: ${AOP_VERIFY:-on}
       # LIMIT_와 AOP_로 시작하는 변수만 채운다. 의도하지 않은 환경변수가 설정에 섞이지 않게 한다.
       NGINX_ENVSUBST_FILTER: ^(LIMIT|AOP)_
       # 인증서 파일이 바뀌었는지 확인하는 주기(초). 바뀌었으면 nginx를 스스로 재로드한다(ops/nginx/docker-entrypoint.d).

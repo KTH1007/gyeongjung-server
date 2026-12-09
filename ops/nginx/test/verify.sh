@@ -439,7 +439,8 @@ set_mode() {
 
 set_mode "" || fail "기본 설정으로 nginx가 뜨지 않는다"
 mode=$(directive ssl_verify_client); ca_in_conf=$(directive ssl_client_certificate)
-if [ "$mode" = optional ]; then pass "기본 모드는 optional이다 (인증서가 없어도 받고 결과만 기록한다)"; else fail "기본 모드가 optional이 아니다: ${mode:-없음}"; fi
+if [ "$mode" = on ]; then pass "기본 모드는 on이다 (인증서가 없거나 믿는 CA의 것이 아니면 거절한다)"; else fail "기본 모드가 on이 아니다: ${mode:-없음}"; fi
+if [ "$(aop_status no_cert)" = 400 ] && [ "$(aop_status our_cert)" = 200 ]; then pass "기본 모드에서 인증서가 없으면 400이고 믿는 CA의 인증서로는 200이다"; else fail "기본 모드의 동작이 다르다 (인증서 없음 $(aop_status no_cert), 믿는 CA $(aop_status our_cert))"; fi
 if [ "$ca_in_conf" = /etc/nginx/origin-pull-ca.pem ]; then pass "클라이언트 인증서를 확인하는 CA는 /etc/nginx/origin-pull-ca.pem이다"; else fail "CA 경로가 다르다: ${ca_in_conf:-없음}"; fi
 
 set_mode optional || fail "optional로 nginx가 뜨지 않는다"
