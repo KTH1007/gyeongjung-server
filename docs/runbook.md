@@ -62,6 +62,7 @@
 - **의미**: 마지막 성공한 백업이 12시간을 넘었거나(정기 백업이 두 번 연속 실패), 지표가 아예 없다(backup 컨테이너가 죽었거나 한 번도 안 돌았다). 요약 문구가 둘을 구분한다. 새 환경(지표 볼륨이 비어 있음)에서 첫 백업이 스키마가 생기기 전에 건너뛰어지면 5분 뒤 "지표 없음"으로 울리는 것이 정상이고, worker가 건강해진 뒤 수동 백업으로 해소한다.
 - **먼저 볼 것**: `docker compose ps backup`, `docker compose logs --tail 100 backup`, `docker compose exec backup ls -lt /backups`
 - **조치**: 컨테이너가 죽었으면 `docker compose up -d backup`. 로그의 원인(DB 비밀번호, 디스크 가득, mysql 다운)을 고친 뒤 `docker compose exec backup /ops/backup/backup.sh`로 수동 백업한다. 성공하면 알림이 몇 분 안에 해소된다.
+- backup 로그에 `시간 상한`이 있으면 백업이 정한 시간(`BACKUP_TIMEOUT_SECONDS`, 기본 1800초) 안에 끝나지 않아 중단된 것이다. `mysqldump`가 멈췄는지(DB 상태)와 서버 밖 복사가 멈췄는지(네트워크, 버킷)를 본다. 중단돼도 다음 일정에 다시 시도하므로 이 알림은 그것도 계속 실패할 때 울린다.
 
 ### 디스코드 메시지 `[환경] 백업 실패: …`
 `backup.sh`가 실패했다. 위 "백업이 12시간 넘게 성공하지 않음"과 같은 순서로 로그에서 원인을 찾는다. 실패한 시도는 파일도 지표도 남기지 않는다.
