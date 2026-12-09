@@ -27,7 +27,8 @@ class ComposeMemoryBudgetTest {
                     "backup",
                     "node-exporter",
                     "certbot-renew",
-                    "blackbox");
+                    "blackbox",
+                    "slowlog-rotate");
     // 필요할 때만 한 번 돌고 끝나는 서비스(첫 인증서 발급, 복구 리허설과 그 안의 Flyway CLI). 합계에 넣지 않고 문서에 따로 적는다.
     private static final Set<String> ON_DEMAND = Set.of("certbot", "drill-mysql", "flyway");
     // 우리 컨테이너 한도 합의 예산 상한(서버 24GB의 25%, 설계 3.43). 이웃 서비스까지 합친 80% 기준은 docs/deploy.md에서 서버 값으로 계산한다.

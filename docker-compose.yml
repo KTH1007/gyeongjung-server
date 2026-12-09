@@ -30,10 +30,16 @@ services:
       - --default-time-zone=+00:00
       - --character-set-server=utf8mb4
       - --innodb-buffer-pool-size=256M
+      # 느린 쿼리를 사후에 찾으려고 기록한다(#72). 기준 1초는 측정 전 시작값이다(docs/runbook.md). 파일은 전용 볼륨에 두고 slowlog-rotate가 크기를 제한한다.
+      - --slow-query-log=ON
+      - --long-query-time=${SLOW_QUERY_SECONDS:-1}
+      - --log-output=FILE
+      - --slow-query-log-file=/var/lib/mysql-files/slow.log
     ports:
       - "127.0.0.1:3307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
+      - mysql-slowlog:/var/lib/mysql-files
     mem_limit: 1g
     stop_grace_period: 30s
     logging: *default-logging
@@ -42,6 +48,34 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    restart: unless-stopped
+
+  # MySQL에는 로그 크기와 기간을 제한하는 기능이 없어서 슬로우 로그를 밖에서 회전시킨다(#72, ops/mysql/slowlog-rotate.sh).
+  slowlog-rotate:
+    image: mysql:8.4
+    <<: *shared-host
+    # 마운트한 스크립트의 내용 해시(prometheus와 같은 이유, #63)
+    labels:
+      gyeongjung.config-hash: ${CONFIG_HASH_SLOWLOG_ROTATE:-}
+    cpu_shares: 64
+    # 로그 파일의 소유자(mysql, uid 999)로 실행하면 파일을 비우는 데 특별한 권한이 필요 없다.
+    user: "999:999"
+    cap_drop: [ALL]
+    entrypoint: ["bash", "/ops/mysql/slowlog-rotate.sh"]
+    # 볼륨을 mysql이 먼저 마운트해야 파일 소유자가 mysql이 된다.
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SLOWLOG_MAX_MB: ${SLOWLOG_MAX_MB:-20}
+      SLOWLOG_KEEP: ${SLOWLOG_KEEP:-2}
+      SLOWLOG_MAX_AGE_DAYS: ${SLOWLOG_MAX_AGE_DAYS:-14}
+      SLOWLOG_CHECK_SECONDS: ${SLOWLOG_CHECK_SECONDS:-300}
+    volumes:
+      - mysql-slowlog:/slowlog
+      - ./ops/mysql:/ops/mysql:ro
+    mem_limit: 32m
+    logging: *default-logging
     restart: unless-stopped
 
   worker:
@@ -306,6 +340,7 @@ services:
 
 volumes:
   mysql-data:
+  mysql-slowlog:
   worker-logs:
   prometheus-data:
   grafana-data:

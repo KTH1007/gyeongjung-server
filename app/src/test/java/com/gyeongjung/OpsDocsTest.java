@@ -124,6 +124,72 @@ class OpsDocsTest {
         assertThat(section).contains("읽기 전용").contains(".env").contains("인증서");
     }
 
+    @Test
+    void 슬로우_로그_절은_읽는_법과_기준의_한계와_기준을_바꾸는_방법을_말한다() throws IOException {
+        // when
+        String section = section("docs/runbook.md", "## 느린 쿼리와 느린 요청 찾기");
+
+        // then
+        assertThat(section).contains("/var/lib/mysql-files/slow.log").contains("tail");
+        // 기준 1초는 측정 전 시작값이라는 것과, api의 쿼리 타임아웃(#65)과의 관계가 있어야 한다.
+        assertThat(section).contains("SLOW_QUERY_SECONDS").contains("측정 전");
+        assertThat(section).contains("DB_QUERY_TIMEOUT_MS");
+        // 앱 계정으로는 SET GLOBAL이 안 되므로 .env를 바꿔 다시 만든다는 것(로컬에서 ERROR 1227 확인)이 있어야 한다.
+        assertThat(section).contains("SYSTEM_VARIABLES_ADMIN");
+        assertThat(section).contains("SLOWLOG_MAX_MB").contains("urt");
+    }
+
+    @Test
+    void disk_low_절의_한도_문장에_슬로우_로그가_있다() throws IOException {
+        // when
+        String section = subsection("docs/runbook.md", "### 디스크 여유 15% 미만");
+
+        // then
+        // 이 절은 "로그와 백업은 이미 한도가 있다"고 말한다. 한도가 없는 로그를 만들면 그 문장이 거짓이 된다.
+        assertThat(section).contains("한도가 있다").contains("슬로우 로그");
+    }
+
+    @Test
+    void compose가_읽는_슬로우_로그_변수는_env_example에_있다() throws IOException {
+        // given
+        String compose = Files.readString(RepositoryFiles.root().resolve("docker-compose.yml"));
+        String example = Files.readString(RepositoryFiles.root().resolve(".env.example"));
+
+        // when
+        List<String> names =
+                Pattern.compile("\\$\\{(SLOW[A-Z_]*):-")
+                        .matcher(compose)
+                        .results()
+                        .map(match -> match.group(1))
+                        .distinct()
+                        .toList();
+
+        // then
+        // 변수를 하나도 못 찾았으면 아래 비교가 아무것도 보지 않은 것이다.
+        assertThat(names)
+                .contains(
+                        "SLOW_QUERY_SECONDS",
+                        "SLOWLOG_MAX_MB",
+                        "SLOWLOG_KEEP",
+                        "SLOWLOG_MAX_AGE_DAYS",
+                        "SLOWLOG_CHECK_SECONDS");
+        assertThat(names.stream().filter(name -> !example.contains(name)).toList()).isEmpty();
+    }
+
+    // ### 절은 다음 ###이나 ##에서 끝난다.
+    private static String subsection(String file, String heading) throws IOException {
+        String text = Files.readString(RepositoryFiles.root().resolve(file));
+        int start = text.indexOf("\n" + heading);
+        assertThat(start).as("%s에 '%s' 절이 있어야 한다", file, heading).isGreaterThanOrEqualTo(0);
+        int nextSub = text.indexOf("\n### ", start + 1);
+        int nextSection = text.indexOf("\n## ", start + 1);
+        int end =
+                Math.min(
+                        nextSub < 0 ? text.length() : nextSub,
+                        nextSection < 0 ? text.length() : nextSection);
+        return text.substring(start, end);
+    }
+
     private static String section(String file, String heading) throws IOException {
         String text = Files.readString(RepositoryFiles.root().resolve(file));
         int start = text.indexOf("\n" + heading);

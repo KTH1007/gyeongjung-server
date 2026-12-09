@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 # 서비스가 docker-compose*.yml에서 ./ops 아래로 마운트하는 경로들이다. compose 파일과 같아야 하고, 시험(ConfigHashScriptTest)이
 # compose의 마운트를 읽어서 여기서 빠진 것이 없는지 확인한다. certbot은 요청 때마다 새로 만들어 실행하고 끝나서 해시를 달지 않는다.
-services="prometheus grafana nginx backup certbot-renew blackbox"
+services="prometheus grafana nginx backup certbot-renew blackbox slowlog-rotate"
 paths_of() {
     case $1 in
         prometheus) echo ops/prometheus/prometheus.yml ;;
@@ -20,6 +20,7 @@ paths_of() {
         backup) echo ops/backup ;;
         certbot-renew) echo ops/tls/deploy-hook.sh ops/tls/renew-loop.sh ;;
         blackbox) echo ops/prometheus/blackbox.yml ;;
+        slowlog-rotate) echo ops/mysql ;;
         *) return 1 ;;
     esac
 }
