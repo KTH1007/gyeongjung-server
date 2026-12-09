@@ -118,10 +118,22 @@
 | 12 | 사전 점검이 막아서 배포를 시작하지 않음 | 바뀌지 않음 | 로그의 FAIL 항목(디스크, 포트, `.env`, 이웃 서비스 상태 등)을 고친다. 롤백처럼 급하면 `skip_preflight`를 켜서 다시 실행한다 |
 | 10 | 배포 전 단계에서 멈춤(이미지 받기, 배포 직전 백업, compose 설정) | 바뀌지 않음 | 로그의 이유를 고치고 다시 실행한다. 백업 실패라면 `backup` 서비스와 디스크부터 본다 |
 | 11 | 다른 배포가 진행 중 | 영향 없음 | 끝난 뒤에 다시 실행한다. 오래 걸리면 `deploy.log`와 `docker compose -p gyeongjung ps`로 멈춘 것은 아닌지 본다 |
-| 20 | 새 버전이 확인을 통과하지 못해 **이전 버전으로 자동 롤백**됨 | 이전 버전(설정은 되돌리지 않음) | 새 버전의 원인을 본다. 롤백이 실패한 새 컨테이너를 교체해서 `logs worker`에는 그 로그가 없다. 앱 로그는 볼륨에 남으므로 서버에서 `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T worker sh -c 'grep -nE "APPLICATION FAILED|Exception|ERROR|Caused by|Started .*Application" /var/log/gyeongjung/gyeongjung.log | tail -40'`로 실패한 시각의 `APPLICATION FAILED TO START` 사유를 본다(2026-12-09 서버에서 이 명령으로 원인을 찾았다). DB 스키마가 비호환이면 아래 복구 절차를 따른다. **롤백은 이미지만 되돌려서** 같은 배포에 들어간 설정 변경(compose, `ops/`)은 서버에 그대로 남아 있다 |
+| 20 | 새 버전이 확인을 통과하지 못해 **이전 버전으로 자동 롤백**됨 | 이전 버전. 롤백은 이미지만 되돌려서 같은 배포의 설정 변경(compose, `ops/`)은 서버에 그대로 남음 | 아래 "종료 코드 20의 원인 찾기"로 원인을 본다. DB 스키마가 비호환이면 아래 복구 절차를 따른다 |
 | 30 | 롤백도 실패했거나 되돌릴 이전 버전이 없음(첫 배포 실패) | **그대로 둠**(조사용) | 컨테이너를 지우지 말고 `docker compose -p gyeongjung ps`와 로그로 원인을 먼저 기록한다. 필요하면 아래 복구 절차를 따른다 |
 | 126 | 서버가 명령을 거부함 | 영향 없음 | 배포 사용자의 `authorized_keys` 강제 명령 줄이 `docs/deploy.md`와 같은지 본다 |
 | 255 | SSH 연결 실패(호스트 키 불일치 포함) | 영향 없음 | 호스트, 키, `DEPLOY_KNOWN_HOSTS`를 확인한다. 호스트 키가 바뀐 경고라면 서버가 다시 설치됐거나 중간에 누가 끼어든 것이므로 이유를 확인하기 전에는 값을 바꾸지 않는다 |
+
+### 종료 코드 20의 원인 찾기
+롤백이 실패한 새 컨테이너를 교체해서 `docker compose logs worker`에는 그 로그가 없다. 먼저 배포 워크플로 로그의 마지막 메시지로 어디서 실패했는지 가른다.
+- **"worker가 unhealthy다" 또는 "worker가 시간 안에 healthy가 되지 않았다"**: 새 worker가 시작하지 못했거나 느리다. 앱 로그는 볼륨에 남는다. 서버의 저장소 폴더에서 다음을 실행한다(2026-12-09 서버에서 이 명령으로 원인을 찾았다).
+  ```
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T worker sh -c 'grep -nE "APPLICATION FAILED|Exception|ERROR|Caused by|Started .*Application" /var/log/gyeongjung/gyeongjung.log | tail -40'
+  ```
+  실패한 시각의 `APPLICATION FAILED TO START`와 `Reason:`을 본다. 로그는 날짜나 50MB를 기준으로 `.gz`로 회전하므로 실패 시각의 로그가 현재 파일에 없으면 보관본에서 찾는다. 이 명령은 이미지 안에서 `.gz` 보관본으로 확인했고 서버에서는 실행해 본 적이 없다.
+  ```
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T worker sh -c 'ls -l /var/log/gyeongjung; zgrep -nE "APPLICATION FAILED|Exception|ERROR|Caused by" /var/log/gyeongjung/gyeongjung.log.*.gz | tail -40'
+  ```
+- **"스모크" 아래에 `FAIL` 줄이 있다**: worker는 시작했는데 스모크의 검사 하나가 실패한 것이다(예: Prometheus 타깃). 이 경우 앱 로그에는 `APPLICATION FAILED`가 없다. 배포 워크플로 로그의 `스모크 (n/m)` 아래 `FAIL` 줄과 `ops/smoke.sh`를 본다.
 
 ## 설정 변경이 장애를 냈을 때 (#75)
 `ops/`나 compose 파일을 바꾼 배포 뒤에 서비스가 이상해졌을 때 설정만 되돌리는 절차다. 배포의 자동 롤백(종료 코드 20)은 **이미지만** 되돌린다. 설정 파일은 서버에 있는 그대로이고 해시도 같아서 서비스를 다시 만들지 않으므로, 설정은 이 절차로 따로 되돌린다.

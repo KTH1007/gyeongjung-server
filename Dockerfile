@@ -15,6 +15,11 @@ RUN --mount=type=cache,target=/root/.gradle \
     && java -Djarmode=tools -jar app/build/libs/app.jar extract --layers --destination /extracted
 
 FROM eclipse-temurin:25-jre
+# 베이스 이미지가 아직 담지 않은 보안 수정을 받는다. 이미지 취약점 스캔은 수정 버전이 있는 HIGH 이상이 있으면 실패하므로 베이스 이미지의
+# 갱신이 늦으면 모든 빌드가 막힌다(2026-12-09 glibc CVE-2026-136270). 베이스 이미지가 따라잡으면 올릴 것이 없어 아무 일도 하지 않는다.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 ENV TZ=UTC \
     LOGGING_FILE_NAME=/var/log/gyeongjung/gyeongjung.log
 RUN groupadd --system --gid 10001 app \
