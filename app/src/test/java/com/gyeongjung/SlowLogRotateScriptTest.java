@@ -2,7 +2,10 @@ package com.gyeongjung;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -13,6 +16,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
@@ -33,6 +37,7 @@ class SlowLogRotateScriptTest {
 
     private Path dir;
     private Process loop;
+    private final List<String> output = new CopyOnWriteArrayList<>();
 
     private record Result(int exitCode, String output) {}
 
@@ -136,18 +141,57 @@ class SlowLogRotateScriptTest {
         dir = Files.createDirectory(temp.resolve("slowlog"));
         String content = big("keep-me");
         Files.writeString(dir.resolve("slow.log"), content);
-        Path shim = Files.createDirectory(temp.resolve("shim"));
-        Path cp = shim.resolve("cp");
-        Files.writeString(cp, "#!/bin/sh\nexit 1\n");
-        Files.setPosixFilePermissions(cp, PosixFilePermissions.fromString("rwxr-xr-x"));
+        String path = pathWithFailing("cp");
 
         // when
-        Result result = once(Map.of("PATH", shim + ":" + System.getenv("PATH")));
+        Result result = once(Map.of("PATH", path));
 
         // then
         assertThat(result.exitCode()).isEqualTo(1);
         assertThat(Files.readString(dir.resolve("slow.log"))).isEqualTo(content);
         assertThat(result.output()).contains("비우지 않았다");
+    }
+
+    @Test
+    void 보관본을_옮기다_실패하면_원본을_비우지_않고_옛_보관본도_지키고_실패를_알린다() throws Exception {
+        // given
+        dir = Files.createDirectory(temp.resolve("slowlog"));
+        String content = big("keep-me");
+        Files.writeString(dir.resolve("slow.log"), content);
+        Files.writeString(dir.resolve("slow.log.1"), "OLD");
+
+        // when
+        // .1을 .2로 미는 이동만 실패하게 한다. 다른 이동까지 실패하면 마지막 이동의 실패가 이 실패를 가려서 밀기의 확인이 빠져도 통과한다.
+        Result result =
+                once(
+                        Map.of(
+                                "PATH",
+                                pathWithShim(
+                                        "mv",
+                                        "case \"$2\" in *.2) exit 1 ;; esac\nexec /bin/mv \"$@\"")));
+
+        // then
+        assertThat(result.exitCode()).isEqualTo(1);
+        assertThat(Files.readString(dir.resolve("slow.log"))).isEqualTo(content);
+        assertThat(Files.readString(dir.resolve("slow.log.1"))).isEqualTo("OLD");
+        assertThat(result.output()).contains("비우지 않았다");
+        assertThat(dir.resolve("slow.log.new")).doesNotExist();
+    }
+
+    @Test
+    void 새_보관본으로_바꾸다_실패해도_원본을_비우지_않는다() throws Exception {
+        // given
+        dir = Files.createDirectory(temp.resolve("slowlog"));
+        String content = big("keep-me");
+        Files.writeString(dir.resolve("slow.log"), content);
+
+        // when
+        Result result = once(Map.of("PATH", pathWithFailing("mv")));
+
+        // then
+        assertThat(result.exitCode()).isEqualTo(1);
+        assertThat(Files.readString(dir.resolve("slow.log"))).isEqualTo(content);
+        assertThat(dir.resolve("slow.log.new")).doesNotExist();
     }
 
     @ParameterizedTest(name = "{0}={1}")
@@ -200,10 +244,12 @@ class SlowLogRotateScriptTest {
         replaceLog(big("first"));
 
         // then
-        assertThat(await(() -> exists("slow.log.1"), 10)).as("첫 회전").isTrue();
+        // 보관본 파일이 보이는 것은 비우기가 끝났다는 뜻이 아니다. 회전이 끝난 뒤 남기는 로그를 기다린 다음에 파일을 바꾸고 읽는다.
+        assertThat(await(() -> rotations() >= 1, 10)).as("첫 회전").isTrue();
         replaceLog(big("second"));
-        assertThat(await(() -> exists("slow.log.2"), 10)).as("다음 주기에 또 회전").isTrue();
+        assertThat(await(() -> rotations() >= 2, 10)).as("다음 주기에 또 회전").isTrue();
         assertThat(Files.readString(dir.resolve("slow.log.1"))).startsWith("second");
+        assertThat(Files.readString(dir.resolve("slow.log.2"))).startsWith("first");
     }
 
     @Test
@@ -233,6 +279,36 @@ class SlowLogRotateScriptTest {
 
     private void startLoop(Map<String, String> overrides) throws IOException {
         loop = builder(null, overrides).start();
+        Process started = loop;
+        Thread reader =
+                new Thread(() -> {
+                    try (BufferedReader lines =
+                            new BufferedReader(
+                                    new InputStreamReader(
+                                            started.getInputStream(), StandardCharsets.UTF_8))) {
+                        lines.lines().forEach(output::add);
+                    } catch (IOException ignored) {
+                        // 시험이 끝나 프로세스를 끊으면 읽기도 끝난다.
+                    }
+                });
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    private long rotations() {
+        return output.stream().filter(line -> line.contains("회전했다")).count();
+    }
+
+    private String pathWithFailing(String command) throws IOException {
+        return pathWithShim(command, "exit 1");
+    }
+
+    private String pathWithShim(String command, String body) throws IOException {
+        Path shim = Files.createDirectories(temp.resolve("shim"));
+        Path script = shim.resolve(command);
+        Files.writeString(script, "#!/bin/sh\n" + body + "\n");
+        Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwxr-xr-x"));
+        return shim + ":" + System.getenv("PATH");
     }
 
     private ProcessBuilder builder(String argument, Map<String, String> overrides) {

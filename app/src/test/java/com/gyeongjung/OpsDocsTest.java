@@ -137,6 +137,30 @@ class OpsDocsTest {
         // 앱 계정으로는 SET GLOBAL이 안 되므로 .env를 바꿔 다시 만든다는 것(로컬에서 ERROR 1227 확인)이 있어야 한다.
         assertThat(section).contains("SYSTEM_VARIABLES_ADMIN");
         assertThat(section).contains("SLOWLOG_MAX_MB").contains("urt");
+        // 0초로 잠깐 켠 뒤 .env에서 지우기만 하면 실행 중인 mysql은 0초를 계속 쓴다. 지운 뒤에도 다시 만들어야 한다.
+        assertThat(section).contains("지우기만 하면");
+        // 돌고 있는 회전 서비스에 수동 회전을 겹치면 같은 파일을 동시에 바꾼다. 서비스를 다시 시작해서 한 번 확인하게 한다.
+        assertThat(section)
+                .contains("restart slowlog-rotate")
+                .doesNotContain("exec -T slowlog-rotate");
+    }
+
+    @Test
+    void 슬로우_로그_용량은_보장된_상한이_아니라고_문서와_예시가_말한다() throws IOException {
+        // given
+        String runbook = section("docs/runbook.md", "## 느린 쿼리와 느린 요청 찾기");
+        String deploy = section("docs/deploy.md", "## 메모리와 디스크 예산");
+        String example = Files.readString(RepositoryFiles.root().resolve(".env.example"));
+        String exampleComment =
+                example.substring(
+                        example.indexOf("# MySQL 슬로우 로그(#72)"),
+                        example.indexOf("# SLOW_QUERY_SECONDS"));
+
+        // then
+        // 회전은 확인 주기마다 하므로 그 사이에 기준을 넘어 자란 파일 전체를 복사한다. 60MB는 목표이지 보장이 아니다.
+        assertThat(runbook).contains("보장된 상한은 아니");
+        assertThat(deploy).contains("보장된 상한은 아님");
+        assertThat(exampleComment).contains("보장");
     }
 
     @Test
