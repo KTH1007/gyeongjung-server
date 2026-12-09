@@ -102,6 +102,13 @@
 - **먼저 볼 것**: `docker compose -p gyeongjung logs --tail 200 certbot-renew`(복사 훅의 오류 메시지), `df -h`(디스크 가득), 볼륨 권한
 - **조치**: 원인(디스크 공간 등)을 고친 뒤 `docker compose -p gyeongjung restart certbot-renew`를 하면 시작하자마자 한 번 확인해서 다시 넣는다. 넣어지면 nginx가 10분 안에 스스로 재로드하고, 급하면 `docker compose -p gyeongjung exec nginx nginx -s reload`.
 
+## 시크릿이 유출됐거나 의심될 때
+채팅, 로그, 화면에 시크릿(비밀번호, 웹훅 주소, API 토큰, 개인 키)이 보였다면 유출로 본다.
+1. 무엇이 노출됐는지 이름으로 정한다(`docs/deploy.md`의 "시크릿 교체"의 절 이름).
+2. 위험이 큰 것부터 본다: Cloudflare API 토큰(DNS를 바꿀 수 있다), 개인 키, 웹훅, 나머지 순서다.
+3. 유출이 확실하면 **그 시크릿을 먼저 무효화**하고(Cloudflare 토큰 삭제, Discord 웹훅 삭제 등) 그다음 `docs/deploy.md`의 "시크릿 교체" 순서로 새것을 연결하고 확인한다.
+4. 노출된 곳(채팅 기록, 로그, 문서)에 값이 남아 있으면 지우고, 무엇이 왜 노출됐는지 사건으로 기록한다.
+
 ## 배포 실패 대응
 배포는 GitHub의 deploy 워크플로로 하고(`docs/deploy.md`), 실패하면 종료 코드로 어디서 멈췄는지 알 수 있다. 서버에서 볼 기록은 배포 사용자의 `~/.gyeongjung/deploy.log`(호출마다 줄 단위)와 `docker compose -p gyeongjung logs --tail 200 <서비스>`다.
 
@@ -230,3 +237,8 @@
 - Cloudflare 대역 목록이 바뀌지 않았는지 비교한다(위 "Cloudflare 대역 목록을 갱신한다"의 비교 명령, 출력이 없으면 같다). 우리 포트가 밖에서 닫혀 있는지도 분기마다 본다(위 "포트와 Origin Rule을 점검한다").
 - `docker compose -p gyeongjung exec certbot-renew certbot certificates`로 서버 인증서의 만료일을 본다. 만료까지 30일 안쪽인데 갱신되지 않았다면 알림이 오기 전에 원인을 찾는다.
 - 클라이언트 인증서(Authenticated Origin Pulls)의 남은 일수를 본다(위 "클라이언트 인증서(Authenticated Origin Pulls)를 켜고 관리한다"의 만료 감시 명령). 60일 미만이면 교체한다.
+- **서버 밖 버킷**: 오라클 콘솔의 버킷 객체 목록에서 30일보다 오래된 객체가 없는지(수명 주기 규칙이 실제로 지우는지)와 로그인 없이 버킷 주소로 접근하면 거부되는지(404, 2026-11-29에 확인함)를 본다. 이 익명 접근 점검은 "서버 밖 백업"의 ③과 같다. 버킷 생성이 2026-11-29라 첫 실제 삭제는 12월 말 이후에 확인한다.
+- **디스크**: `df -h /`와 `sudo -H -u gyeongjung-deploy docker system df`로 사용량을 본다. 기준과 조치는 `disk-low` 절이고 우리 이미지와 볼륨만 본다(서버 전체를 정리하는 명령은 이웃 서비스까지 지울 수 있어 쓰지 않는다, `NoGlobalPruneTest`).
+- **인증서와 도메인**: Universal SSL의 첫 실제 갱신(2027-01-30 이후, 만료 2027-03-01 전)을 확인한다. 서버 인증서의 첫 자연 갱신은 현재 인증서 만료(2027-03-02 12:20 UTC)의 30일 전부터 시도하고 갱신 컨테이너가 12시간마다 확인하므로 한국 시각 2027-01-31 밤 무렵이다(컨테이너를 다시 만들면 시각이 달라질 수 있다). 그날 서버에서 확인한다: 갱신 컨테이너 로그에 `Renewing an existing certificate`와 `Hook 'deploy-hook' ran`, 이어 nginx 로그의 `인증서 파일이 바뀌어 nginx를 재로드했다`, `certbot certificates`의 일련번호 변경과 만료일 연장(약 90일, 2027-02-10부터는 64일). 실패 알림이 와도 같은 점검으로 원인을 본다. 도메인은 만료 2027-12-01이고 무료 갱신은 2027-08-03부터다.
+- **안 쓰는 리소스**: 오라클 콘솔에서 연결되지 않은 볼륨, 부트 볼륨 백업(스냅샷), 예약된 고정 IP가 남아 있지 않은지 본다(무료 범위는 볼륨 합쳐서 200GB, 백업 5개). Docker는 우리 라벨의 볼륨과 이미지만 본다(`sudo -H -u gyeongjung-deploy docker volume ls --filter label=com.docker.compose.project=gyeongjung`).
+- **비용**: 오라클 콘솔의 비용 분석에서 이번 달 비용이 `docs/deploy.md`의 "비용 관리" 비용표와 맞는지, 예산 알림이 설정돼 있는지 본다. ghcr의 오래된 태그는 그 절의 규칙대로 정리한다.
