@@ -79,6 +79,39 @@ class OpsDocsTest {
     }
 
     // "## 제목"으로 시작하는 절부터 다음 "## "까지를 돌려준다. 절이 없으면 실패한다.
+    @Test
+    void 설정_롤백_절은_되돌리고_서버를_갱신하고_배포한_뒤_다시_만들어졌는지_보는_순서를_말한다() throws IOException {
+        // when
+        String section = section("docs/runbook.md", "## 설정 변경이 장애를 냈을 때");
+
+        // then
+        int revert = section.indexOf("git revert");
+        int pull = section.indexOf("git pull");
+        int deploy = section.indexOf("deploy 워크플로");
+        int check = section.indexOf("다시 만들어졌는지");
+        assertThat(revert).as("되돌리기").isGreaterThanOrEqualTo(0);
+        assertThat(pull).as("서버 저장소 갱신은 되돌린 뒤").isGreaterThan(revert);
+        assertThat(deploy).as("배포는 서버 갱신 뒤").isGreaterThan(pull);
+        assertThat(check).as("확인은 배포 뒤").isGreaterThan(deploy);
+    }
+
+    @Test
+    void 배포_전_nginx_설정_점검은_채택한_방법과_채택하지_않은_방법을_이유와_함께_말한다() throws IOException {
+        // when
+        String section = section("docs/deploy.md", "### 설정 오류를 배포 전에 막는 방법");
+
+        // then
+        // 채택한 방법은 실제로 있는 시험이어야 한다.
+        assertThat(section).contains("NginxConfigCheckIT");
+        assertThat(
+                        RepositoryFiles.root()
+                                .resolve(
+                                        "app/src/test/java/com/gyeongjung/NginxConfigCheckIT.java"))
+                .exists();
+        // 사전 점검에 넣지 않은 이유(읽기 전용 약속)와 못 보는 것(서버 .env와 인증서)이 적혀 있어야 한다.
+        assertThat(section).contains("읽기 전용").contains(".env").contains("인증서");
+    }
+
     private static String section(String file, String heading) throws IOException {
         String text = Files.readString(RepositoryFiles.root().resolve(file));
         int start = text.indexOf("\n" + heading);
