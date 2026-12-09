@@ -48,14 +48,16 @@ class NginxTemplateVariablesTest {
     }
 
     @Test
-    void 클라이언트_인증_모드는_환경변수로_정하고_기본은_optional이다() throws IOException {
+    void 클라이언트_인증_모드는_환경변수로_정하고_기본은_on이다() throws IOException {
         // when
         String template = template();
 
         // then
         assertThat(template).contains("ssl_verify_client ${AOP_VERIFY};");
-        // 1단계: 인증서가 없어도 받고 결과만 로그에 남긴다. 2단계에서 이 기본값을 on으로 올린다(서버 .env의 AOP_VERIFY로 덮어쓸 수 있다).
-        assertThat(nginxEnvironment()).containsEntry("AOP_VERIFY", "${AOP_VERIFY:-optional}");
+        // 2단계(2026-12-08 서버에서 optional로 Cloudflare 경유 요청이 모두 SUCCESS인 것을 확인한 뒤 올림): 인증서가 없거나 믿는 CA의
+        // 것이 아니면
+        // 거절한다. 서버 .env의 AOP_VERIFY로 덮어쓸 수 있다(문제가 생기면 off).
+        assertThat(nginxEnvironment()).containsEntry("AOP_VERIFY", "${AOP_VERIFY:-on}");
     }
 
     @Test
@@ -83,7 +85,7 @@ class NginxTemplateVariablesTest {
                         .orElse("");
 
         // then
-        // cv: SUCCESS, NONE(인증서 없음), FAILED:이유. 1단계(optional)에서 Cloudflare 경유 요청이 모두 SUCCESS인지 이
+        // cv: SUCCESS, NONE(인증서 없음), FAILED:이유. optional로 켤 때 Cloudflare 경유 요청이 모두 SUCCESS인지 이
         // 값으로 확인한다.
         assertThat(logFormat).contains("cv=$ssl_client_verify");
         // cvr: Cloudflare가 실제로 내미는 클라이언트 인증서의 남은 일수. Cloudflare의 만료 알림과 별개로 서버에서도 이 값으로 확인한다.
