@@ -44,7 +44,7 @@
 ### 디스크 여유 15% 미만 (`disk-low`, 5분 지속)
 - **의미**: 서버 디스크가 거의 찼다. 가득 차면 DB와 백업이 모두 멈춘다.
 - **먼저 볼 것**: `df -h /`, `docker system df`, 대시보드의 "호스트 디스크 여유 (%)"
-- **조치**: 우리 이미지의 오래된 태그를 지운다(`./ops/prune-images.sh --dry-run`으로 목록을 먼저 보고 `./ops/prune-images.sh`로 지운다. 최신 2개와 실행 중인 이미지는 남는다). 서버 전체를 정리하는 prune 명령은 같은 서버의 다른 서비스 이미지와 볼륨까지 지울 수 있어서 쓰지 않는다. 로그와 백업은 이미 한도가 있다(Docker 로그 10MB×3, 앱 로그 1GB, 백업 14일, Prometheus 15일과 1GB). 그래도 부족하면 디스크를 늘린다.
+- **조치**: 우리 이미지의 오래된 태그를 지운다(`./ops/prune-images.sh --dry-run`으로 목록을 먼저 보고 `./ops/prune-images.sh`로 지운다. 최신 2개와 실행 중인 이미지는 남는다). 서버 전체를 정리하는 prune 명령은 같은 서버의 다른 서비스 이미지와 볼륨까지 지울 수 있어서 쓰지 않는다. 로그와 백업은 이미 한도가 있다(Docker 로그 10MB×3, MySQL 슬로우 로그 20MB×3과 14일, 앱 로그 1GB, 백업 14일, Prometheus 15일과 1GB). 그래도 부족하면 디스크를 늘린다.
 
 ### 호스트 가용 메모리 10% 미만 (`host-memory-low`, 5분 지속)
 - **의미**: 서버 전체의 가용 메모리가 10% 아래다. 가득 차면 리눅스가 프로세스를 강제로 죽인다(OOM). 컨테이너마다 거는 `mem_limit`과 달리 서버 전체를 본다.
@@ -137,6 +137,23 @@
 - **AOP 설정이 원인이면** 위 순서보다 빠른 방법이 있다: 서버 `.env`에 `AOP_VERIFY=off`를 적고 nginx만 다시 만든다(위 "인증서와 Cloudflare 변경 절차"의 "문제가 생기면 끈다").
 - **`.env` 값이 원인이면 git으로 되돌릴 수 없다.** `.env`는 저장소에 없다. 배포 사용자 권한으로 이전 값으로 고친 뒤 위 4번처럼 deploy 워크플로를 같은 `tag`로 실행한다. 환경변수가 바뀐 서비스만 다시 만들어진다(compose의 일반 동작이고 로컬에서 확인했다. 이 서버에서 `.env`만 바꾸고 배포한 적은 없다). worker와 backup을 손으로 `docker compose up -d`로 올리지 않는다: `APP_IMAGE`와 `BACKUP_IMAGE`가 없으면 compose가 기본 이름(`gyeongjung-server`)의 이미지를 찾다가 서버에서 빌드를 시도할 수 있다(`deploy.sh`가 이미지를 정해 `--no-build`로 올리는 이유). 이미지가 고정인 nginx(`AOP_VERIFY`)만 위 "문제가 생기면 끈다"처럼 손으로 다시 만든다. 이전 값을 적어 두는 방침은 아직 없다.
 - **CI가 보지 못하는 오류**(서버 `.env`의 잘못된 값, 서버의 인증서 파일)는 배포한 뒤에야 드러나서 이 절차가 필요하다.
+
+## 느린 쿼리와 느린 요청 찾기 (#72)
+느린 쿼리를 사후에 찾는 방법이다. MySQL이 `SLOW_QUERY_SECONDS`(기본 1초)를 넘긴 쿼리를 `mysql` 컨테이너의 `/var/lib/mysql-files/slow.log`에 기록한다. 이 파일은 DB 데이터와 따로 `mysql-slowlog` 볼륨에 있고, `slowlog-rotate`가 20MB를 넘으면 `slow.log.1`, `slow.log.2`로 회전한다. 보관본은 2개까지 14일 동안만 남아서 전체가 약 60MB를 넘지 않는다(`SLOWLOG_MAX_MB`, `SLOWLOG_KEEP`, `SLOWLOG_MAX_AGE_DAYS`로 바꾼다). 평소처럼 느린 쿼리가 드물면 20MB에 못 미쳐서 14일이 지난 보관본만 지워진다.
+
+아래 명령은 서버의 저장소 폴더에서 `sudo -H -u gyeongjung-deploy`를 앞에 붙여 돌린다. 로컬 MySQL로 확인한 명령이고 서버에서는 실행해 본 적이 없다. 파일은 `mysql` 사용자 소유(권한 640)지만 `docker compose exec`가 root라서 읽힌다.
+- **최근 기록**: `docker compose -p gyeongjung exec -T mysql tail -n 50 /var/lib/mysql-files/slow.log`
+- **가장 느린 것 5개의 시간**: `docker compose -p gyeongjung exec -T mysql sh -c "grep '^# Query_time' /var/lib/mysql-files/slow.log | sort -k3 -rn | head -5"`. 쿼리 본문은 그 시간 줄 뒤에 있으니 `tail`로 보거나 `grep -A3 'Query_time: <시간>'`으로 찾는다.
+- **파일 크기와 보관본**: `docker compose -p gyeongjung exec -T mysql ls -l /var/lib/mysql-files`
+- **회전 상태**: `docker compose -p gyeongjung logs --tail 20 slowlog-rotate`(회전하거나 지울 때마다 한 줄이 남는다). 지금 바로 한 번 회전하려면 `docker compose -p gyeongjung exec -T slowlog-rotate bash /ops/mysql/slowlog-rotate.sh --once`(크기가 기준 아래면 아무것도 하지 않는다).
+
+**기준 1초는 측정 전 시작값이다.** api의 쿼리 타임아웃 계획(2초, #65)보다 낮아야 api 쿼리가 기록된다(2초 이상으로 잡으면 api 쿼리는 하나도 안 남는다). 그 안에서 1초는 2초 한도의 절반이라는 판단이고 실제 쿼리 시간으로 정한 값이 아니다. MySQL 기본값은 10초다. 폴링(#9)과 api가 돌아서 실제 시간이 모이면 분포를 보고 조정한다.
+- **기준을 바꾸는 방법**: 서버 `.env`에 `SLOW_QUERY_SECONDS=<초>`를 적고 `docker compose -p gyeongjung up -d mysql`로 mysql을 다시 만든다(DB가 잠깐 멈춘다). **앱 계정으로는 `SET GLOBAL long_query_time`을 못 한다.** 로컬에서 `ERROR 1227`(`SYSTEM_VARIABLES_ADMIN` 권한 필요)을 확인했고, 서버 root 비밀번호는 매번 임의라 쓸 수 없다. 모든 쿼리의 시간 분포를 보려면 `SLOW_QUERY_SECONDS=0`으로 잠깐 다시 만들고 끝나면 `.env`에서 지운다. 0이면 모든 쿼리가 기록되어 20MB가 빨리 차고 보관본 2개(약 60MB)만 남으므로 오래 켜 두지 않는다.
+- **쿼리 타임아웃과의 관계(#65)**: 쿼리 타임아웃(`DB_QUERY_TIMEOUT_MS`, worker 30초, api는 2초로 덮어쓸 계획)은 오래 걸리는 쿼리를 끊고, 슬로우 로그는 끝난 쿼리의 걸린 시간을 기록한다. `KILL QUERY`로 끊긴 쿼리도 걸린 시간으로 남는 것은 로컬에서 확인했다(2초쯤에 끊은 쿼리가 `Query_time: 2.154815`로 기록됨). 앱의 쿼리 타임아웃이 같은 방식으로 끊는지는 이번에 확인하지 않았다.
+- **기록이 안 보이면**: 기준을 넘는 쿼리가 없는 것이 가장 흔하다. 파일이 아예 없으면 `docker compose -p gyeongjung exec -T mysql ls -l /var/lib/mysql-files`로 확인하고, `docker compose -p gyeongjung ps slowlog-rotate`로 회전 서비스가 떠 있는지 본다.
+
+### 느린 요청(nginx)
+접근 로그의 `rt`는 요청 전체 시간이고 `urt`는 업스트림(앱)이 응답한 시간이다. 업스트림을 두 번 시도하면 `urt`에 값이 쉼표로 여러 개 나온다. 1초 이상 걸린 요청은 서버에서 `docker compose -p gyeongjung logs --no-log-prefix --since 1h nginx | grep -E ' rt=[1-9][0-9]*\.'`로 찾는다(정규식은 실제 로그 형식의 예시 줄로 확인했고 서버에서는 실행해 본 적이 없다). `urt`가 `rt`와 비슷하면 앱이나 DB가 느린 것이므로 위의 슬로우 로그를 보고, `urt`가 작은데 `rt`가 크면 nginx와 방문자 사이가 느린 것이다.
 
 ## 알려진 무해한 로그
 
