@@ -276,6 +276,116 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 - 의심되면 서버의 `authorized_keys`에서 그 줄을 지우는 것이 가장 빠르다. 이 키는 배포와 점검 말고는 할 수 있는 일이 없지만, 지워서 손해 볼 것이 없다.
 - 호스트 키가 바뀌었다는 경고(`REMOTE HOST IDENTIFICATION HAS CHANGED`, 종료 코드 255)가 뜨면 서버가 다시 설치됐거나 중간에 누가 끼어든 것이다. 이유를 확인하기 전에는 `DEPLOY_KNOWN_HOSTS`를 바꾸지 않는다.
 
+## 시크릿 교체 (#40)
+시크릿이 유출됐을 때(채팅, 로그, 화면에 보인 것 포함), 사람이 바뀔 때, 주기적으로 바꿀 때 쓰는 순서다. 값은 채팅, 저장소, 문서에 쓰지 않고 이름과 위치만 쓴다.
+
+**원칙**
+- **새것을 먼저 만들고 확인한 뒤 옛것을 지운다.** 반대로 하면 그 사이에 서비스나 알림이 끊긴다. 유출이 확실하면 예외로 옛것을 먼저 무효화하고 공백을 감수한다.
+- 서버 `.env`는 배포 사용자 소유에 권한 600이라 `ubuntu`로는 읽지도 고치지도 못한다. `sudo -u gyeongjung-deploy nano /opt/gyeongjung/.env`처럼 배포 사용자 권한으로 고친다. 컨테이너의 환경변수는 만들 때 정해지므로 `.env`를 고친 뒤 그 서비스를 다시 만든다(`sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d <서비스>`). 손으로 `up -d`를 쓰면 설정 해시 환경변수가 없어 다음 배포에서 그 서비스가 한 번 더 다시 만들어진다(위 "설정 파일만 바뀐 배포").
+- **환경변수만 바꾸면 반영되지 않는 것이 있다**(2026-12-09 로컬에서 Grafana 13.0.2와 MySQL 8.4로 확인). 아래 DB와 Grafana가 그렇다. 순서대로 하지 않으면 `.env`만 새 값이고 실제 비밀번호는 옛 값인 어긋남이 생긴다.
+- 교체한 뒤에는 새 값이 통하는지와 옛 값이 더는 안 통하는지를 둘 다 본다.
+
+### DB 비밀번호 (`DB_USERNAME`, `DB_PASSWORD`)
+`MYSQL_PASSWORD`는 MySQL을 **처음 초기화할 때만** 쓰인다. `.env`만 바꿔 다시 시작하면 새 비밀번호는 거절되고 옛 비밀번호가 그대로 통한다(로컬 확인). root 비밀번호는 무작위(`MYSQL_RANDOM_ROOT_PASSWORD`)라 아무도 모르고, 앱 계정이 `ALTER USER USER()`로 자기 비밀번호를 바꾼다(로컬 확인).
+1. 서버에서 앱 계정으로 접속해 바꾼다. 비밀번호를 프롬프트에 입력하므로 명령 기록에 값이 남지 않는다:
+   ```
+   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung'
+   ALTER USER USER() IDENTIFIED BY '<새 비밀번호>';
+   ```
+2. 이어서 `.env`의 `DB_PASSWORD`를 같은 값으로 고친다.
+3. 그것을 쓰는 서비스를 다시 만든다: `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d mysql worker backup`. mysql도 환경변수 값이 바뀌어 다시 만들어지고 데이터 볼륨은 그대로이며 DB가 잠깐 멈춘다.
+- 1번과 3번 사이에 worker의 새 DB 연결이 실패할 수 있으니 몇 분 안에 연달아 한다.
+- 확인: worker의 `/actuator/health`가 UP이고 `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T backup /ops/backup/backup.sh`가 성공한다. 옛 비밀번호로 접속이 거절되는지도 본다.
+
+### Grafana 관리자 비밀번호 (`GRAFANA_ADMIN_PASSWORD`)
+`GF_SECURITY_ADMIN_PASSWORD`는 Grafana가 **처음 만들어질 때만** 쓰인다. `.env`만 바꿔 다시 시작하면 새 비밀번호는 401이고 옛 비밀번호가 그대로 통한다(로컬 확인). `grafana cli admin reset-admin-password`로 바꾸면 새 값만 통한다(로컬 확인, 출력은 비어 있다).
+1. `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec grafana grafana cli admin reset-admin-password '<새 비밀번호>'`. 값이 명령 줄에 들어가므로 쉘 기록에 남는다. 공유 화면에서 하지 않고 끝난 뒤 기록에서 그 줄을 지운다.
+2. `.env`의 `GRAFANA_ADMIN_PASSWORD`를 같은 값으로 고친다(새로 만들 때를 위해서이고 실제 비밀번호는 위 1번이 바꾼다). 다시 만들 때는 `up -d grafana`.
+- 확인: SSH 터널로 접속해 새 비밀번호로 로그인되고 옛 비밀번호가 거절된다.
+
+### Discord 웹훅 (`DISCORD_WEBHOOK_URL`)
+Grafana(시작할 때 `$__env{DISCORD_WEBHOOK_URL}`), backup, certbot-renew가 컨테이너를 만들 때의 환경변수로 읽는다.
+1. Discord 채널 설정의 연동에서 새 웹훅을 만든다.
+2. `.env`의 `DISCORD_WEBHOOK_URL`을 새 주소로 고친다.
+3. `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d grafana backup certbot-renew`.
+4. 확인: `docs/runbook.md`의 "서버의 Grafana에 접속하고 웹훅을 시험한다"로 새 웹훅에 메시지가 도착하는지 본다.
+5. Discord에서 옛 웹훅을 삭제한다.
+- 유출이 의심되면(웹훅 주소가 있으면 누구나 그 채널에 글을 쓸 수 있다) **먼저 Discord에서 그 웹훅을 삭제**하고 새것을 연결한다. 그 사이에는 알림이 오지 않는다.
+
+### Cloudflare API 토큰 (`CLOUDFLARE_CREDENTIALS_FILE`)
+서버 인증서 갱신용이고 이 존의 DNS 편집 권한만 있다(IP 제한은 걸지 않았다: 서버 IP가 바뀌면 갱신이 실패하므로). 파일은 배포 사용자 소유에 권한 600이고 경로는 `.env`의 이 변수에 있다. DNS 레코드를 바꿀 수 있어서 **유출되면 가장 위험한 시크릿**이다. 유출이 의심되면 Cloudflare에서 그 토큰을 **먼저 삭제**한다.
+1. Cloudflare에서 이 존의 DNS 편집 권한만 가진 새 토큰을 만든다.
+2. **같은 파일에 덮어쓴다.** 값이 명령 기록에 남지 않게 입력받아서 쓴다:
+   ```
+   read -rsp '새 토큰: ' T; echo
+   printf 'dns_cloudflare_api_token = %s\n' "$T" | sudo -u gyeongjung-deploy tee <토큰 파일 경로> > /dev/null; unset T
+   ```
+   `tee`는 기존 파일에 덮어써서 소유자와 권한이 유지된다. 파일을 `mv`나 `install`로 바꿔치기하지 않는다. 단일 파일 마운트는 덮어쓰기는 반영되지만 바꿔치기하면 로컬(Docker Desktop)에서 컨테이너 안의 파일이 사라졌다(재시작하면 복구). Linux 서버에서 바꿔치기가 어떻게 되는지는 확인하지 않았다.
+3. `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung restart certbot-renew`.
+4. 확인: `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T certbot-renew certbot renew --dry-run`이 "all simulated renewals succeeded"로 끝난다.
+5. Cloudflare에서 옛 토큰을 삭제한다.
+
+### 서버 밖 백업 키 (`RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID`, `RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY`)
+오라클 오브젝트 스토리지의 업로드 전용 키다(위 "서버 밖 백업"). 업로드만 되므로 유출돼도 백업을 읽거나 지우지는 못하지만 저장 용량과 요청 요금이 쓰일 수 있어 의심되면 바로 지운다.
+1. 오라클 콘솔에서 같은 사용자의 새 S3 호환 키를 만든다(같은 업로드 전용 정책이 적용된 사용자).
+2. `.env`의 두 값을 새 값으로 고친다.
+3. `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d backup`.
+4. 확인: 위 "서버 밖 백업"의 "값을 넣은 뒤 한 번 시험한다"(올리기 되고, 읽기, 덮어쓰기, 삭제는 거부되고, 로그인 없이 접근하면 404)를 한다.
+5. 오라클 콘솔에서 옛 키를 삭제한다.
+- 한 사용자가 가질 수 있는 키 개수 제한은 확인하지 못했다. 새 키를 못 만들면 옛 키를 먼저 지워야 하고 그 사이에는 서버 안 백업만 된다.
+
+### 그 밖의 시크릿
+- **클라이언트 인증서 개인 키(AOP)**: `docs/runbook.md`의 "클라이언트 인증서(Authenticated Origin Pulls)를 켜고 관리한다"의 "교체". 서버에는 개인 키가 없다.
+- **배포 SSH 키와 GitHub 비밀(`DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`)**: 위 "키 교체와 해지".
+- **서울/KRIC API 키**: 수집기(#7)가 연결되기 전이라 서버에 없다. 연결할 때 `.env`와 `.env.example`에 추가하고 이 절에 교체 순서를 더한다(`OpsDocsTest`가 `.env.example`의 시크릿 이름이 이 절에 없으면 실패한다).
+- **계정**(GitHub, Cloudflare, 오라클, Discord, 도메인 업체): 비밀번호와 2단계 인증은 각 업체 화면에서 바꾼다.
+
+## 비용 관리 (#40)
+비용 최소가 우선이다. 아래는 2026-12-09에 공식 문서로 확인한 무료 한도와 우리 사용량이다. **콘솔에서만 알 수 있는 값은 "사용자 확인"으로 비워 두었고, 실제 청구서가 이 문서보다 우선한다.**
+
+### 비용표 (월)
+| 항목 | 월 예상 | 고정/변동 | 근거와 확인 |
+|---|---|---|---|
+| **서버**(오라클 A1, 4 OCPU, 24GB, 모각작과 공유) | **사용자 확인**(아래 "서버 비용") | 고정 | 문서 기준 무료 범위를 넘을 수 있음 |
+| 도메인 `gyeongjung.dpdns.org` | 0원으로 봄 | 고정(연 1회 갱신) | 만료 2027-12-01, 무료 갱신은 2027-08-03부터(#39 기록) |
+| 서버 밖 백업(오브젝트 스토리지) | 0원 예상 | 변동 | 무료 한도 안(아래), 객체 약 120개이고 DB가 작음 |
+| 트래픽 | 0원 예상 | 변동 | 오라클 송신 월 10TB 무료, Cloudflare Free 요금제, 사용자 약 10명 |
+| 컨테이너 레지스트리(ghcr) | 0원 | 변동 | 공식 문서: 컨테이너 이미지 저장과 대역폭은 현재 무료 |
+| GitHub Actions | **사용자 확인** | 변동 | 공개 저장소의 표준 러너는 무료이나 `ubuntu-24.04-arm`이 무료인지는 문서에서 확인하지 못함 |
+| UptimeRobot, Let's Encrypt, Cloudflare | 0원(무료 플랜) | 고정 | UptimeRobot은 5분 간격(무료 플랜) |
+| 스냅샷, 연결 안 된 볼륨, 예약 고정 IP | 0원이어야 함 | 변동 | 월 점검에서 콘솔로 확인(`docs/runbook.md`) |
+| **합계** | **서버 항목 확인 전** | | 월 예산 상한 이내인지는 서버 값이 나온 뒤 기록 |
+
+### 서버 비용 (가장 큰 항목, 확인 필요)
+- 공식 문서(Always Free Resources): "All tenancies get the first 1,500 OCPU hours and 9,000 GB hours per month for free"(VM.Standard.A1.Flex)이고 Always Free 테넌시에서는 2 OCPU와 12GB 상당이다.
+- 우리 서버는 4 OCPU와 24GB를 상시 가동한다(메모리 23,975MiB). 30일이면 OCPU 2,880시간, GB 17,280시간이라 **무료 범위를 OCPU 1,380시간, GB 8,280시간 넘는다.**
+- 다만 문서에 계정 종류별 차이와 초과분 단가가 없고(`4 OCPU`, `24GB`, `3,000`, `18,000`은 문서에 없었다), 예전부터 쓰던 계정이 옛 조건을 유지하는지 모른다. **오라클 콘솔의 비용 분석에서 이번 달과 지난 달의 서비스별 비용과 A1 사용 시간을 확인해 이 표에 적는다(사용자 확인).**
+
+### 예산 알림
+- 현재 예산 `free-tier-guard`: 월 SG$1, 경보 규칙 2개(실제 지출 1%, 예측 지출 100%)(설계 3.38, 2026-11-26). 알림일 뿐 지출을 막지 않는다(종량제 계정이라 하드 캡이 없다).
+- 이 이슈의 요구는 상한의 50%, 80%, 100%이므로 그 규칙에 맞춰 다시 정한다. **수신 주소는 사용자가 오라클 콘솔에서 직접 입력한다**(예산의 경보 규칙). 설정한 값과 날짜를 여기에 적는다(사용자 확인 전).
+- 서버 항목이 무료 범위를 넘는 것이 확인되면 SG$1 상한은 이미 넘은 상태라 상한 자체를 다시 정한다.
+
+### 크레딧
+크레딧을 쓰고 있는지는 오라클 콘솔의 청구에서 확인한다(사용자 확인). 쓰고 있다면 만료일과 적용 대상(인스턴스, 저장소, 트래픽)을 여기에 적고 만료 30일 전 알림 일정을 등록한다. 지금은 확인 전이다.
+
+### 무료 한도 (2026-12-09 공식 문서)
+| 서비스 | 한도 | 우리 사용 |
+|---|---|---|
+| 오라클 오브젝트 스토리지(종량제 계정) | Standard 10GB, 월 API 요청 50,000건(Always Free 전용 계정은 합쳐서 20GB) | 백업 객체 약 120개, DB가 작음 |
+| 오라클 A1 | 월 1,500 OCPU시간, 9,000 GB시간(2 OCPU, 12GB 상당) | 4 OCPU, 24GB 상시(위 "서버 비용") |
+| 오라클 블록과 부트 볼륨 | 합쳐서 200GB, 볼륨 백업 5개 | 서버 디스크 45GB |
+| 오라클 송신 트래픽 | 월 10TB | 사용자 약 10명 |
+| GitHub 패키지와 ghcr | 공개 패키지 무료, 컨테이너 레지스트리 저장과 대역폭은 현재 무료(바뀌면 최소 1개월 전 공지) | 공개 이미지 2개 |
+| GitHub Actions | 공개 저장소의 표준 러너 무료 | `ubuntu-24.04-arm`(이미지 빌드)과 `ubuntu-latest`. 앞의 것이 무료인지 확인 전 |
+| Cloudflare Free | Cache Rules 10개, Origin Rules 10개, 속도 제한 규칙 1개(2026-12-02 확인) | Origin Rule 1개 |
+
+### ghcr 오래된 이미지 정리 규칙
+- 배포마다 `gyeongjung-server`(약 442MB)와 `gyeongjung-backup`(약 880MB, 서버에 받은 크기) 이미지가 새 태그로 쌓인다. 서버는 직전과 현재 태그만 남기고 지우지만 ghcr에는 정리가 없다. ghcr 저장은 현재 무료라 급하지 않다.
+- **규칙(제안, 사용자 승인 전)**: 패키지마다 **최근 10개 태그와 서버가 지금 쓰는 태그, 롤백용 직전 태그는 항상 남기고** 나머지를 월 1회 점검 때 정리한다. 10개는 판단이다(약 10번의 배포를 되돌릴 수 있는 여유).
+- 방법: GitHub 웹(프로필의 Packages, 패키지, 버전 삭제) 또는 `gh`. `gh`는 토큰에 `read:packages`와 `delete:packages`가 있어야 하고(`gh auth refresh -h github.com -s read:packages,delete:packages`), 지금 `gh` 토큰에는 `repo`와 `read:org` 등만 있어 목록도 못 본다(403 확인). 목록과 삭제 명령은 범위를 더한 뒤 시험해서 이 문서에 적는다(아직 시험하지 않음).
+- 삭제는 되돌릴 수 없고 롤백 태그를 지우면 롤백이 안 되므로 삭제 전에 서버가 쓰는 태그(`sudo -H -u gyeongjung-deploy docker image ls --filter label=project=gyeongjung`)를 확인한다. 한 번 실제로 정리해 보는 것은 사용자 승인 뒤에 한다.
+
 ## 첫 배포 점검표
 첫 배포(PR을 main에 합친 뒤)에서 확인하고 결과를 #14 이슈에 적는다.
 
