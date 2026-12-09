@@ -96,6 +96,18 @@ class OpsDocsTest {
     }
 
     @Test
+    void 설정_롤백_절은_이미지_이름에서_태그만_뽑고_손으로_올리면_안_되는_이유를_말한다() throws IOException {
+        // when
+        String section = section("docs/runbook.md", "## 설정 변경이 장애를 냈을 때");
+
+        // then
+        // deploy 워크플로의 tag는 커밋 해시만 받는데 docker inspect는 이미지 이름 전체를 낸다.
+        assertThat(section).contains("sed 's/.*://'");
+        // APP_IMAGE 없이 손으로 올리면 compose가 기본 이름의 이미지를 찾다가 서버에서 빌드를 시도한다.
+        assertThat(section).contains("APP_IMAGE");
+    }
+
+    @Test
     void 배포_전_nginx_설정_점검은_채택한_방법과_채택하지_않은_방법을_이유와_함께_말한다() throws IOException {
         // when
         String section = section("docs/deploy.md", "### 설정 오류를 배포 전에 막는 방법");

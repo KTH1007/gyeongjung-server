@@ -131,11 +131,11 @@
 1. **원인 커밋을 찾는다.** `git log --oneline -- ops/ docker-compose.yml`로 설정을 바꾼 마지막 커밋을 본다. 배포 스모크는 nginx를 보지 않아서 설정이 원인이어도 배포는 성공으로 끝나고, 알림(UptimeRobot 5분, 인증서 감시의 지표 없음 10분. 설정을 읽어 정리한 값이다)이나 사람이 먼저 알아챈다.
 2. **되돌린다.** 로컬에서 `git revert <커밋>`으로 되돌리는 PR을 만들어 main에 머지한다. 설정만 되돌리는 PR이라 빠르고, CI가 `nginx -t`까지 확인한다(`docs/deploy.md`의 "설정 오류를 배포 전에 막는 방법").
 3. **서버 저장소를 갱신한다.** 관리 계정으로 서버의 `/opt/gyeongjung`에서 `git pull`을 한다. 배포 스크립트에는 git 명령이 없어서 이 단계를 빼면 서버는 계속 잘못된 설정이다.
-4. **배포한다.** deploy 워크플로를 실행한다. 이미지는 그대로이고 설정만 되돌리므로 `tag`에 **지금 서버가 쓰는 이미지 태그**(`docker compose -p gyeongjung ps -q worker`로 컨테이너를 찾고 `docker inspect -f '{{.Config.Image}}'`로 본다. `deploy.sh`가 이전 버전을 아는 방법과 같다)를 넣으면 빌드 없이 빠르다. 모르면 `tag`를 비워 main을 빌드해 배포한다(몇 분 더 걸린다).
+4. **배포한다.** deploy 워크플로를 실행한다. 이미지는 그대로이고 설정만 되돌리므로 `tag`에 **지금 서버가 쓰는 커밋 해시**를 넣으면 빌드 없이 빠르다. `docker compose -p gyeongjung ps -q worker`로 컨테이너를 찾고 `docker inspect -f '{{.Config.Image}}' <컨테이너> | sed 's/.*://'`로 본다(`deploy.sh`가 이전 버전을 아는 방법과 같다). `inspect`는 `ghcr.io/<소유자>/gyeongjung-server:<해시>` 전체를 내는데 `tag`는 마지막 `:` 뒤의 해시(소문자 16진수 7~40자)만 받으므로 `sed`로 잘라 낸다. 모르면 `tag`를 비워 main을 빌드해 배포한다(몇 분 더 걸린다).
 5. **그 서비스가 다시 만들어졌는지 확인한다.** `docker compose -p gyeongjung ps <서비스>`의 가동 시간이 방금이어야 한다. 되돌린 설정을 마운트한 서비스만 다시 만들어지고 나머지는 그대로다. nginx가 원인이었다면 `healthy`인지(포트 80의 `/healthz`를 본다)와 접근 로그의 상태 코드가 정상으로 돌아왔는지 본다. 배포 스모크가 nginx를 보지 않으므로 이 확인은 사람이 한다.
 
 - **AOP 설정이 원인이면** 위 순서보다 빠른 방법이 있다: 서버 `.env`에 `AOP_VERIFY=off`를 적고 nginx만 다시 만든다(위 "인증서와 Cloudflare 변경 절차"의 "문제가 생기면 끈다").
-- **`.env` 값이 원인이면 git으로 되돌릴 수 없다.** `.env`는 저장소에 없다. 배포 사용자 권한으로 이전 값으로 고치고 그 서비스만 `docker compose -p gyeongjung up -d <서비스>`로 다시 만든다. 이전 값을 적어 두는 방침은 아직 없다.
+- **`.env` 값이 원인이면 git으로 되돌릴 수 없다.** `.env`는 저장소에 없다. 배포 사용자 권한으로 이전 값으로 고친 뒤 위 4번처럼 deploy 워크플로를 같은 `tag`로 실행한다. 환경변수가 바뀐 서비스만 다시 만들어진다(compose의 일반 동작이고 로컬에서 확인했다. 이 서버에서 `.env`만 바꾸고 배포한 적은 없다). worker와 backup을 손으로 `docker compose up -d`로 올리지 않는다: `APP_IMAGE`와 `BACKUP_IMAGE`가 없으면 compose가 기본 이름(`gyeongjung-server`)의 이미지를 찾다가 서버에서 빌드를 시도할 수 있다(`deploy.sh`가 이미지를 정해 `--no-build`로 올리는 이유). 이미지가 고정인 nginx(`AOP_VERIFY`)만 위 "문제가 생기면 끈다"처럼 손으로 다시 만든다. 이전 값을 적어 두는 방침은 아직 없다.
 - **CI가 보지 못하는 오류**(서버 `.env`의 잘못된 값, 서버의 인증서 파일)는 배포한 뒤에야 드러나서 이 절차가 필요하다.
 
 ## 알려진 무해한 로그
