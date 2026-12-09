@@ -224,6 +224,47 @@ class OpsDocsTest {
         assertThat(section)
                 .contains("/var/log/gyeongjung/gyeongjung.log")
                 .contains("APPLICATION FAILED");
+        // 앱 로그는 날짜나 50MB로 .gz로 회전해서 실패 시각의 로그가 보관본에 있을 수 있다.
+        assertThat(section).contains("zgrep");
+        // 종료 코드 20은 worker가 시작했어도 스모크의 한 검사가 실패하면 나므로 그 경우의 진단 경로가 있어야 한다.
+        assertThat(section).contains("스모크").contains("FAIL");
+    }
+
+    @Test
+    void 배포_실패_절의_표는_셀_안에_이스케이프하지_않은_파이프가_없다() throws IOException {
+        // given
+        List<String> rows =
+                section("docs/runbook.md", "## 배포 실패 대응")
+                        .lines()
+                        .filter(line -> line.startsWith("|"))
+                        .toList();
+        Pattern unescaped = Pattern.compile("(?<!\\\\)\\|");
+
+        // when
+        long header = unescaped.matcher(rows.get(0)).results().count();
+        List<String> broken =
+                rows.stream()
+                        .filter(row -> unescaped.matcher(row).results().count() != header)
+                        .map(row -> row.substring(0, Math.min(row.length(), 40)))
+                        .toList();
+
+        // then
+        // 셀 안의 파이프(명령의 |, 정규식의 |)는 GitHub 렌더링에서 셀을 끊어 뒤의 안내가 사라진다. 명령은 표 밖에 둔다.
+        assertThat(rows).isNotEmpty();
+        assertThat(broken).as("열 수가 머리글과 다른 행").isEmpty();
+    }
+
+    @Test
+    void 이미지_취약점_스캔_절은_정책과_이미지_크기_비용과_스캔이_막을_때의_대응을_말한다() throws IOException {
+        // when
+        String section = subsection("docs/deploy.md", "### 이미지 취약점 스캔");
+
+        // then
+        assertThat(section).contains("Trivy").contains("apt-get upgrade");
+        // 업그레이드는 새 레이어로 쌓여 이미지가 커진다(측정값 603MB에서 704MB). 비용을 숨기지 않는다.
+        assertThat(section).contains("100MB");
+        // 수정 버전이 없는 취약점은 막지 않는다는 기존 정책과, 스캔이 막을 때 로그를 어디서 보는지가 있어야 한다.
+        assertThat(section).contains("ignore-unfixed").contains("이미지 취약점 스캔");
     }
 
     private static String section(String file, String heading) throws IOException {
