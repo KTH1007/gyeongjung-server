@@ -202,6 +202,9 @@ services:
     image: flyway/flyway:12.11.0
     volumes:
       - ${MIGRATIONS_DIR:-./app/src/main/resources/db/migration}:/flyway/sql:ro
+    # 복구 리허설 때만 도는 일회용 CLI라 한도를 안 두면 JVM이 서버 메모리를 기본 힙으로 잡을 수 있다(#40, ComposeMemoryBudgetTest).
+    # 2026-12-09 로컬(arm64)에서 마이그레이션 1건이 128MiB 한도에서도 성공했다. 마이그레이션이 늘어도 되도록 그 2배로 둔다.
+    mem_limit: 256m
 
   drill-mysql:
     profiles: ["tools"]
