@@ -50,6 +50,12 @@ spring:
       hibernate:
         jdbc:
           time_zone: UTC
+      # 기본 30초는 worker(수집)용이다. 폴링 주기(60~90초)보다 짧아야 멈춘 쿼리가 다음 폴링을 막지 않는다. 요청을 받는 api는
+      # 풀 대기 3초 + 쿼리 2초가 nginx 읽기 5초 안에 들어오도록 DB_QUERY_TIMEOUT_MS=2000으로 덮어쓴다(측정 전 시작값).
+      jakarta:
+        persistence:
+          query:
+            timeout: ${DB_QUERY_TIMEOUT_MS:30000}
   datasource:
     hikari:
       # 기본값(최대 10, 대기 30초)이면 DB가 느려질 때 요청이 30초씩 쌓여 스레드가 묶인다. 2코어 서버에서
@@ -57,6 +63,12 @@ spring:
       # minimum-idle은 일부러 두지 않는다. 기본이 최대와 같은 고정 크기라서 연결을 늘렸다 줄이는 비용이 없다.
       maximum-pool-size: 5
       connection-timeout: 3000
+      # 소켓 타임아웃을 안 주면 응답이 끊긴 연결이 3초가 지나도 끊기지 않는다(JdbcSocketTimeoutIT). connectTimeout은 풀 대기(3초)와
+      # 맞추고, socketTimeout은 정상 쿼리(worker 30초)가 쿼리 타임아웃에 먼저 끊기도록 크게 잡은 마지막 안전망이다.
+      # Flyway 마이그레이션이 이보다 오래 걸리면 올린다.
+      data-source-properties:
+        connectTimeout: ${DB_CONNECT_TIMEOUT_MS:3000}
+        socketTimeout: ${DB_SOCKET_TIMEOUT_MS:60000}
   flyway:
     enabled: true
 
