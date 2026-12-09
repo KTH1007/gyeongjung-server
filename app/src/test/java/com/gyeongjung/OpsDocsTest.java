@@ -214,6 +214,18 @@ class OpsDocsTest {
         return text.substring(start, end);
     }
 
+    @Test
+    void 배포_실패_절은_롤백으로_사라진_컨테이너_대신_볼륨의_앱_로그를_보라고_말한다() throws IOException {
+        // when
+        String section = section("docs/runbook.md", "## 배포 실패 대응");
+
+        // then
+        // 종료 코드 20은 새 worker를 이전 이미지로 교체한 뒤라 `logs worker`에는 실패한 새 컨테이너의 로그가 없다. 앱 로그는 볼륨 파일에 남는다.
+        assertThat(section)
+                .contains("/var/log/gyeongjung/gyeongjung.log")
+                .contains("APPLICATION FAILED");
+    }
+
     private static String section(String file, String heading) throws IOException {
         String text = Files.readString(RepositoryFiles.root().resolve(file));
         int start = text.indexOf("\n" + heading);

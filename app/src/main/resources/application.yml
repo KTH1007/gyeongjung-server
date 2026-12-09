@@ -61,8 +61,10 @@ spring:
       # 기본값(최대 10, 대기 30초)이면 DB가 느려질 때 요청이 30초씩 쌓여 스레드가 묶인다. 2코어 서버에서
       # HikariCP 공식(코어 수 × 2 + 디스크 수)에 가까운 5로 줄이고, 가득 차면 3초 안에 실패시킨다.
       # minimum-idle은 일부러 두지 않는다. 기본이 최대와 같은 고정 크기라서 연결을 늘렸다 줄이는 비용이 없다.
-      maximum-pool-size: 5
-      connection-timeout: 3000
+      # 풀 설정은 SPRING_DATASOURCE_HIKARI_* 같은 스프링 규칙의 환경변수가 아니라 자리표시자로 받는다. 환경변수로
+      # connection-timeout을 주면 아래 data-source-properties와 함께 바인딩이 깨져 앱이 시작하지 못한다(ProdLikeDataSourceStartupIT).
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:5}
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:3000}
       # 소켓 타임아웃을 안 주면 응답이 끊긴 연결이 3초가 지나도 끊기지 않는다(JdbcSocketTimeoutIT). connectTimeout은 풀 대기(3초)와
       # 맞추고, socketTimeout은 정상 쿼리(worker 30초)가 쿼리 타임아웃에 먼저 끊기도록 크게 잡은 마지막 안전망이다.
       # Flyway 마이그레이션이 이보다 오래 걸리면 올린다.
