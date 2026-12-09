@@ -93,9 +93,10 @@ services:
       DB_URL: jdbc:mysql://mysql:3306/gyeongjung
       DB_USERNAME: ${DB_USERNAME}
       DB_PASSWORD: ${DB_PASSWORD}
-      # 기본값은 application.yml과 같다. 서버 .env의 DB_POOL_MAX_SIZE 등으로 덮어쓴다.
-      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${DB_POOL_MAX_SIZE:-5}
-      SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: ${DB_CONNECTION_TIMEOUT_MS:-3000}
+      # 기본값은 application.yml과 같다. 서버 .env의 DB_POOL_MAX_SIZE 등으로 덮어쓴다. 풀 설정을 SPRING_DATASOURCE_HIKARI_* 이름으로
+      # 주면 앱이 시작하지 못한다(application.yml).
+      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-5}
+      DB_CONNECTION_TIMEOUT_MS: ${DB_CONNECTION_TIMEOUT_MS:-3000}
       DB_QUERY_TIMEOUT_MS: ${DB_QUERY_TIMEOUT_MS:-30000}
       DB_CONNECT_TIMEOUT_MS: ${DB_CONNECT_TIMEOUT_MS:-3000}
       DB_SOCKET_TIMEOUT_MS: ${DB_SOCKET_TIMEOUT_MS:-60000}

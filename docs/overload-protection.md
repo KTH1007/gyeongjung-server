@@ -45,7 +45,7 @@
 
 - **왜 3초인가**: 기본값(대기 30초)이면 DB가 느려질 때 요청이 30초씩 쌓여 스레드가 묶인다. 가득 차면 3초 안에 실패시킨다.
 - **왜 5인가**: HikariCP 공식의 계산(코어 수 × 2 + 디스크 수)을 2코어에 적용한 값이다. 실측한 값이 아니다. 서울 API 호출 예산(하루 950건)을 하루에 균등하게 나누면 약 90초에 한 번이라(폴링 일정은 #9에서 확정) worker가 DB를 동시에 쓰는 작업은 1~2개뿐일 것으로 본다.
-- 기본값은 `application.yml`에 있어서 worker, 나중에 생길 api, IDE 실행, 시험이 모두 같은 값을 쓴다. compose에서 넘기는 변수는 worker 서비스만 있다. 스프링의 환경변수 규칙(`SPRING_DATASOURCE_HIKARI_*`)으로 컨테이너마다 다르게 줄 수 있다.
+- 기본값은 `application.yml`에 있어서 worker, 나중에 생길 api, IDE 실행, 시험이 모두 같은 값을 쓴다. compose에서 넘기는 변수는 worker 서비스만 있다. 컨테이너마다 다르게 주려면 같은 변수(`DB_POOL_MAX_SIZE`, `DB_CONNECTION_TIMEOUT_MS`)를 컨테이너 환경변수로 준다. **스프링의 환경변수 규칙(`SPRING_DATASOURCE_HIKARI_*`)으로 주면 안 된다**: `SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT`이 있으면 쿼리 타임아웃 절의 `data-source-properties`와 함께 바인딩이 깨져 worker가 시작하지 못한다(2026-12-09 배포가 이 때문에 롤백됨, `ProdLikeDataSourceStartupIT`가 지킴).
 - **확인한 것**: worker 컨테이너를 환경변수 없이 띄우면 `hikaricp_connections_max`가 5이고, `DB_POOL_MAX_SIZE=3`이면 3이다. 풀 1개에 연결을 점유하고 한 번 더 요청하면 3.27초 만에 실패한다(`ConnectionPoolExhaustionIT`).
 ### DB 타임아웃 (#65)
 | 설정 | 값 | 환경변수 (compose의 worker) |

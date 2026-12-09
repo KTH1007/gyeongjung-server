@@ -9,8 +9,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-// 풀 크기와 대기 시간은 코드가 아니라 application.yml에 둔다. Spring Boot의 환경변수 규칙으로
-// (SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE 등) 운영에서 덮어쓸 수 있다.
+// 풀 크기와 대기 시간은 코드가 아니라 application.yml에 둔다. 운영에서는 자리표시자의 환경변수(DB_POOL_MAX_SIZE 등)로 덮어쓴다.
 class ConnectionPoolIT extends AbstractMySqlIT {
 
     @Autowired DataSource dataSource;

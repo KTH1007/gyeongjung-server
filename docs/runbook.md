@@ -118,7 +118,7 @@
 | 12 | 사전 점검이 막아서 배포를 시작하지 않음 | 바뀌지 않음 | 로그의 FAIL 항목(디스크, 포트, `.env`, 이웃 서비스 상태 등)을 고친다. 롤백처럼 급하면 `skip_preflight`를 켜서 다시 실행한다 |
 | 10 | 배포 전 단계에서 멈춤(이미지 받기, 배포 직전 백업, compose 설정) | 바뀌지 않음 | 로그의 이유를 고치고 다시 실행한다. 백업 실패라면 `backup` 서비스와 디스크부터 본다 |
 | 11 | 다른 배포가 진행 중 | 영향 없음 | 끝난 뒤에 다시 실행한다. 오래 걸리면 `deploy.log`와 `docker compose -p gyeongjung ps`로 멈춘 것은 아닌지 본다 |
-| 20 | 새 버전이 확인을 통과하지 못해 **이전 버전으로 자동 롤백**됨 | 이전 버전 | 새 버전의 원인을 본다(`logs worker`). DB 스키마가 비호환이면 아래 복구 절차를 따른다 |
+| 20 | 새 버전이 확인을 통과하지 못해 **이전 버전으로 자동 롤백**됨 | 이전 버전(설정은 되돌리지 않음) | 새 버전의 원인을 본다. 롤백이 실패한 새 컨테이너를 교체해서 `logs worker`에는 그 로그가 없다. 앱 로그는 볼륨에 남으므로 서버에서 `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T worker sh -c 'grep -nE "APPLICATION FAILED|Exception|ERROR|Caused by|Started .*Application" /var/log/gyeongjung/gyeongjung.log | tail -40'`로 실패한 시각의 `APPLICATION FAILED TO START` 사유를 본다(2026-12-09 서버에서 이 명령으로 원인을 찾았다). DB 스키마가 비호환이면 아래 복구 절차를 따른다. **롤백은 이미지만 되돌려서** 같은 배포에 들어간 설정 변경(compose, `ops/`)은 서버에 그대로 남아 있다 |
 | 30 | 롤백도 실패했거나 되돌릴 이전 버전이 없음(첫 배포 실패) | **그대로 둠**(조사용) | 컨테이너를 지우지 말고 `docker compose -p gyeongjung ps`와 로그로 원인을 먼저 기록한다. 필요하면 아래 복구 절차를 따른다 |
 | 126 | 서버가 명령을 거부함 | 영향 없음 | 배포 사용자의 `authorized_keys` 강제 명령 줄이 `docs/deploy.md`와 같은지 본다 |
 | 255 | SSH 연결 실패(호스트 키 불일치 포함) | 영향 없음 | 호스트, 키, `DEPLOY_KNOWN_HOSTS`를 확인한다. 호스트 키가 바뀐 경고라면 서버가 다시 설치됐거나 중간에 누가 끼어든 것이므로 이유를 확인하기 전에는 값을 바꾸지 않는다 |
