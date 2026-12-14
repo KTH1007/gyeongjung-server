@@ -11,11 +11,11 @@
 ## 대시보드와 알림 폴더 읽는 법
 | 이름 | 정체 | 보여주는 것 |
 |---|---|---|
-| 알림 폴더 `운영` | 알림 규칙을 모은 폴더(Alerting → Alert rules). 대시보드 폴더가 아니라서 Dashboards에서는 비어 있는 것이 정상 | 규칙 7개의 상태(정상이면 Normal) |
+| 알림 폴더 `운영` | 알림 규칙을 모은 폴더(Alerting → Alert rules). 대시보드 폴더가 아니라서 Dashboards에서는 비어 있는 것이 정상 | 규칙 11개의 상태(정상이면 Normal) |
 | 대시보드 `JVM과 호스트 개요` | 폴더 없이(General) 있는 대시보드 1개. 30초마다 갱신, 기본 최근 3시간 | 아래 |
 - **JVM(worker 앱 지표)**: 가동 시간, 힙 사용률, DB 연결(사용 중), 힙 메모리, 비힙 메모리, GC 일시정지, 스레드, 프로세스 CPU, DB 커넥션 풀.
 - **호스트(서버 전체, 같은 서버의 다른 서비스 포함)**: 호스트 디스크 여유(%), 호스트 메모리. 메모리의 "가용"은 사용 가능한 양이고 `free -h`의 `available`과 같은 값이다(사용 중이 아니다).
-- **타깃 상태**: Prometheus가 worker, node, prometheus를 수집하는지(1이 정상).
+- **타깃 상태**: Prometheus가 worker, node, prometheus와 blackbox(이름이 `-probe`나 `tls-expiry`로 끝나는 것)를 수집하는지(1이 정상). `mysql-probe`가 1인 것은 blackbox가 응답한다는 뜻이고 MySQL이 살아 있다는 뜻이 아니다.
 - **대시보드에 없는 것**: 컨테이너별 메모리와 재시작, nginx와 MySQL 지표, 백업 경과 시간 패널. 컨테이너가 메모리 한도에 닿았는지는 서버에서 `docker stats --no-stream`, 재시작 횟수는 `docker inspect -f '{{.RestartCount}}' <컨테이너>`, 지난 강제 종료(OOM)는 관리자 계정에서 `sudo dmesg -T | grep 'Memory cgroup out of memory'`로 본다(커널 시각이 몇 분 어긋날 수 있으니 재시작 시각과 맞춰 본다). `docker events`는 최근 256개만 기억하고 헬스체크 이벤트가 몇 분 만에 밀어내서 지난 OOM을 찾는 데는 쓸 수 없다.
 
 ## 알림별 대응
@@ -31,9 +31,19 @@
 - **조치**: `OOMKilled=true`면 메모리 한도 문제이고, 예외 로그가 있으면 앱 버그다. 같은 알림이 반복되면 원인을 조사한다.
 
 ### 타깃 다운 (`target-down`, 2분 지속)
-- **의미**: Prometheus가 알림의 `job`(worker, node, prometheus) 대상에서 지표를 못 가져온다.
+- **의미**: Prometheus가 알림의 `job` 대상에서 지표를 못 가져온다. `job`이 `mysql-probe`, `nginx-probe`, `tls-expiry`, `edge-tls-expiry`이면 MySQL이나 nginx가 아니라 이들을 대신 확인하는 `blackbox`가 멈춘 것이고, 그동안은 MySQL과 nginx가 멈춰도 알림이 오지 않는다.
 - **먼저 볼 것**: 대시보드의 "타깃 상태", `docker compose ps`, `docker compose logs --tail 100 <서비스>`
 - **조치**: 죽었으면 `docker compose up -d <서비스>`. worker라면 DB가 살아 있는지도 본다.
+
+### MySQL 멈춤 (`mysql-down`, 2분 지속)
+- **의미**: blackbox가 `mysql:3306`에 2분 넘게 연결하지 못했다. 앱이 DB를 쓸 수 없다. 메시지는 멈춘 뒤 3~4분에 온다(수집 15초, 평가 1분, 메시지 묶음 대기 30초가 더해진다. 로컬 측정 약 3분 30초). **연결은 받지만 쿼리에 답하지 못하는 상태는 이 알림이 못 잡는다**(멈춰 세운 MySQL에도 포트 연결은 성공하는 것을 로컬에서 확인했다). 그때는 커넥션 풀 알림과 worker 로그로 본다.
+- **먼저 볼 것**: `docker compose -p gyeongjung ps -a mysql`(멈췄는지, 재시작을 반복하는지), `docker compose -p gyeongjung logs --tail 100 mysql`(종료 이유), 디스크 여유(`df -h /`)
+- **조치**: 멈춰 있으면 `docker compose -p gyeongjung start mysql`. 만들어진 컨테이너를 그대로 켜므로 설정이 바뀌지 않는다. 시작하지 못하면 로그의 오류(디스크 부족, 데이터 파일 손상 등)를 먼저 고친다. **`mysql-data` 볼륨은 지우지 않는다.** 데이터를 되살려야 하면 아래 "복구 절차"를 따른다.
+
+### nginx 멈춤 (`nginx-down`, 2분 지속)
+- **의미**: blackbox가 `http://nginx:80/healthz`에서 2분 넘게 정상 응답을 받지 못했다. 외부에서 서비스에 접속할 수 없다. 메시지가 오는 시간은 위 MySQL과 같다. 이 경로는 api와 상관없이 nginx가 직접 답하므로 api 장애로는 울리지 않는다. 10분이 넘으면 인증서 지표도 사라져서 `tls-cert-expiry`가 "인증서 지표가 없습니다"로 함께 울린다(원인이 같으니 nginx만 살리면 된다).
+- **먼저 볼 것**: `docker compose -p gyeongjung ps -a nginx`, `docker compose -p gyeongjung logs --tail 100 nginx`(설정이나 인증서 오류)
+- **조치**: 멈춰 있으면 `docker compose -p gyeongjung start nginx`. 인증서나 설정 오류로 시작하지 못하면 그 오류를 먼저 고친다(아래 "서버 인증서 만료가 14일 이내"와 "설정 변경이 장애를 냈을 때"). 요청을 바로 받는지는 `docker compose -p gyeongjung exec nginx wget -q -O - http://127.0.0.1/healthz`로 본다.
 
 ### DB 커넥션 풀 90% 초과 (`hikari-pool-high`, 2분 지속)
 - **의미**: DB 연결 대부분이 사용 중이다. 느린 쿼리나 연결 누수, 요청 폭주일 수 있다.
@@ -140,7 +150,7 @@
 
 **서버에서 되돌림 방향으로 실행해 본 적은 없다.** 같은 흐름의 정방향(설정 PR 머지, 서버 저장소 갱신, 같은 태그로 배포, 해시가 바뀐 서비스만 다시 만들어짐)은 AOP 1단계와 2단계 배포(2026-12-08)에서 서버에서 확인했고, 되돌림은 같은 부품을 반대 방향으로 쓴다. 처음 쓰면 막히는 곳을 이 문서에 반영한다.
 
-1. **원인 커밋을 찾는다.** `git log --oneline -- ops/ docker-compose.yml`로 설정을 바꾼 마지막 커밋을 본다. 배포 스모크는 nginx를 보지 않아서 설정이 원인이어도 배포는 성공으로 끝나고, 알림(UptimeRobot 5분, 인증서 감시의 지표 없음 10분. 설정을 읽어 정리한 값이다)이나 사람이 먼저 알아챈다.
+1. **원인 커밋을 찾는다.** `git log --oneline -- ops/ docker-compose.yml`로 설정을 바꾼 마지막 커밋을 본다. 배포 스모크는 nginx를 보지 않아서 설정이 원인이어도 배포는 성공으로 끝나고, 알림(nginx 멈춤 2분, UptimeRobot 5분, 인증서 감시의 지표 없음 10분. 설정을 읽어 정리한 값이다)이나 사람이 먼저 알아챈다.
 2. **되돌린다.** 로컬에서 `git revert <커밋>`으로 되돌리는 PR을 만들어 main에 머지한다. 설정만 되돌리는 PR이라 빠르고, CI가 `nginx -t`까지 확인한다(`docs/deploy.md`의 "설정 오류를 배포 전에 막는 방법").
 3. **서버 저장소를 갱신한다.** 관리 계정으로 서버의 `/opt/gyeongjung`에서 `git pull`을 한다. 배포 스크립트에는 git 명령이 없어서 이 단계를 빼면 서버는 계속 잘못된 설정이다.
 4. **배포한다.** deploy 워크플로를 실행한다. 이미지는 그대로이고 설정만 되돌리므로 `tag`에 **지금 서버가 쓰는 커밋 해시**를 넣으면 빌드 없이 빠르다. `docker compose -p gyeongjung ps -q worker`로 컨테이너를 찾고 `docker inspect -f '{{.Config.Image}}' <컨테이너> | sed 's/.*://'`로 본다(`deploy.sh`가 이전 버전을 아는 방법과 같다). `inspect`는 `ghcr.io/<소유자>/gyeongjung-server:<해시>` 전체를 내는데 `tag`는 마지막 `:` 뒤의 해시(소문자 16진수 7~40자)만 받으므로 `sed`로 잘라 낸다. 모르면 `tag`를 비워 main을 빌드해 배포한다(몇 분 더 걸린다).
@@ -153,7 +163,7 @@
 ## 느린 쿼리와 느린 요청 찾기 (#72)
 느린 쿼리를 사후에 찾는 방법이다. MySQL이 `SLOW_QUERY_SECONDS`(기본 1초)를 넘긴 쿼리를 `mysql` 컨테이너의 `/var/lib/mysql-files/slow.log`에 기록한다. 이 파일은 DB 데이터와 따로 `mysql-slowlog` 볼륨에 있고, `slowlog-rotate`가 20MB를 넘으면 `slow.log.1`, `slow.log.2`로 회전한다. 보관본은 2개까지 14일 동안만 남는다(`SLOWLOG_MAX_MB`, `SLOWLOG_KEEP`, `SLOWLOG_MAX_AGE_DAYS`로 바꾼다). 전체 약 60MB는 목표이고 **보장된 상한은 아니다**: 확인 주기(기본 5분) 사이에 기준을 넘어 자란 파일은 통째로 보관본이 되고, 복사하는 동안 임시 파일이 하나 더 생긴다. 느린 쿼리만 기록하면 5분 사이에 늘어나는 양이 풀 5개 기준 1MB 안팎이라는 추정이지만(실측 아님), 모든 쿼리를 기록하면 훨씬 넘을 수 있다. 평소처럼 느린 쿼리가 드물면 20MB에 못 미쳐서 14일이 지난 보관본만 지워진다.
 
-아래 명령은 서버의 저장소 폴더에서 `sudo -H -u gyeongjung-deploy`를 앞에 붙여 돌린다. 로컬 MySQL로 확인한 명령이고 서버에서는 실행해 본 적이 없다. 파일은 `mysql` 사용자 소유(권한 640)지만 `docker compose exec`가 root라서 읽힌다.
+아래 명령은 서버의 저장소 폴더에서 `sudo -H -u gyeongjung-deploy`를 앞에 붙여 돌린다. 로컬 MySQL로 확인했고, 최근 기록 조회와 회전 서비스 로그는 2026-12-09 서버에서도 확인했다. 실제 회전과 14일 지난 보관본 삭제는 서버에서 아직 보지 못했다. 파일은 `mysql` 사용자 소유(권한 640)지만 `docker compose exec`가 root라서 읽힌다.
 - **최근 기록**: `docker compose -p gyeongjung exec -T mysql tail -n 50 /var/lib/mysql-files/slow.log`
 - **가장 느린 것 5개의 시간**: `docker compose -p gyeongjung exec -T mysql sh -c "grep '^# Query_time' /var/lib/mysql-files/slow.log | sort -k3 -rn | head -5"`. 쿼리 본문은 그 시간 줄 뒤에 있으니 `tail`로 보거나 `grep -A3 'Query_time: <시간>'`으로 찾는다.
 - **파일 크기와 보관본**: `docker compose -p gyeongjung exec -T mysql ls -l /var/lib/mysql-files`

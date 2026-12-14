@@ -76,6 +76,24 @@ class AlertRulesTest {
         assertThat(summary(rule)).contains("-9000");
     }
 
+    @Test
+    void MySQL_멈춤_규칙은_포트_연결_실패가_2분_이어지면_발화한다() throws IOException {
+        // given
+        Map<String, Object> rule = ruleByUid("mysql-down");
+
+        // when & then
+        assertFiresWhenProbeFailsForTwoMinutes(rule, "mysql-probe");
+    }
+
+    @Test
+    void nginx_멈춤_규칙은_상태_확인_실패가_2분_이어지면_발화한다() throws IOException {
+        // given
+        Map<String, Object> rule = ruleByUid("nginx-down");
+
+        // when & then
+        assertFiresWhenProbeFailsForTwoMinutes(rule, "nginx-probe");
+    }
+
     // noDataState가 OK이면 값이 없을 때 알림이 만들어지지 않아 요약을 그릴 일이 없다. 그 외 상태에서
     // 값이 없는데 $values.B.Value를 그대로 쓰면 %!f(<nil>)가 찍힌다 (#34).
     @Test
@@ -103,6 +121,18 @@ class AlertRulesTest {
 
         // when & then
         assertThat(uids).doesNotHaveDuplicates();
+    }
+
+    // 배포 때 컨테이너가 다시 만들어지는 동안의 짧은 실패로 울리지 않으려면 2분이 지켜져야 한다(#84).
+    private static void assertFiresWhenProbeFailsForTwoMinutes(
+            Map<String, Object> rule, String job) {
+        assertThat(model(rule, "A")).containsEntry("expr", "probe_success{job=\"" + job + "\"}");
+        assertThat(evaluator(rule, "C"))
+                .containsEntry("type", "lt")
+                .containsEntry("params", List.of(1));
+        assertThat(rule).containsEntry("for", "2m");
+        // blackbox가 멈추면 값이 없어진다. 그 경우는 타깃 다운이 알리므로 MySQL이나 nginx가 멈췄다고 잘못 알리지 않는다.
+        assertThat(rule).containsEntry("noDataState", "OK");
     }
 
     private static Map<String, Object> ruleByUid(String uid) throws IOException {
