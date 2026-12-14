@@ -367,3 +367,86 @@ groups:
                 - evaluator:
                     type: lt
                     params: [10]
+
+  # MySQL과 nginx가 멈추면 알린다(#84). 배포 때 컨테이너가 다시 만들어지는 동안의 짧은 실패로 울리지 않게 2분을 기다린다.
+  # blackbox가 멈추면 값이 없어지는데, 그때는 타깃 다운이 알리므로 noDataState를 OK로 둔다.
+  - orgId: 1
+    name: service
+    folder: 운영
+    interval: 1m
+    rules:
+      - uid: mysql-down
+        title: MySQL 멈춤
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: 'MySQL에 연결되지 않습니다. 앱이 DB를 쓸 수 없습니다'
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'probe_success{job="mysql-probe"}'
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+
+      - uid: nginx-down
+        title: nginx 멈춤
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: 'nginx가 응답하지 않습니다. 외부에서 서비스에 접속할 수 없습니다'
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'probe_success{job="nginx-probe"}'
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]

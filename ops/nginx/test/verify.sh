@@ -463,6 +463,9 @@ if [ "$(aop_status our_cert)" = 200 ] && [ "$(aop_status our_cert /)" = 200 ]; t
 if [ "$(aop_status other_cert)" = 400 ]; then pass "on: 다른 CA가 서명한 인증서는 400으로 거절한다"; else fail "on: 다른 CA의 인증서가 거절되지 않았다: $(aop_status other_cert)"; fi
 # 포트 80은 TLS가 아니라 인증서를 볼 수 없다. 운영자 접속(127.0.0.1)과 Docker 헬스체크가 쓰는 경로라 영향이 없어야 한다.
 if [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$URL/healthz")" = 200 ]; then pass "on: 포트 80(운영자와 헬스체크용)은 영향받지 않는다"; else fail "on: 포트 80 /healthz가 200이 아니다"; fi
+# nginx 멈춤 알림(nginx-down)은 이 경로를 본다. on에서 실패로 나오면 nginx가 살아 있어도 알림이 울린다(#84).
+out=$($DC exec -T nginx wget -q -O - "http://blackbox:9115/probe?module=http_2xx&target=http://nginx:80/healthz" 2> /dev/null)
+if [ "$(metric "$out" probe_success)" = 1 ]; then pass "on: nginx 멈춤 알림이 보는 포트 80 probe는 성공한다"; else fail "on: 포트 80 probe가 성공하지 않았다: ${out:-응답 없음}"; fi
 # blackbox probe는 클라이언트 인증서를 내밀지 못하므로 on에서는 400을 받아 probe_success가 0이 된다. 알림 규칙이 보는 만료일 지표는 그대로여야 한다.
 out=$(probe "https://nginx:443/healthz"); want=$(not_after "$CERT_DIR/fullchain.pem"); seen=$(metric "$out" probe_ssl_earliest_cert_expiry)
 if [ "$(metric "$out" probe_success)" = 0 ]; then pass "on: 인증서 없이 접속하는 blackbox probe는 실패(probe_success 0)로 나온다"; else fail "on: probe_success가 0이 아니다: '$(metric "$out" probe_success)' (HTTP 상태 $(metric "$out" probe_http_status_code))"; fi

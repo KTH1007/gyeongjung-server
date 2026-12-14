@@ -46,6 +46,37 @@ scrape_configs:
       - target_label: __address__
         replacement: blackbox:9115
 
+  # MySQL이 멈췄는지 본다(#84). 로그인하지 않고 끊는 접속이라 MySQL의 Aborted_connects가 계속 늘지만, 공식 이미지는
+  # host_cache_size가 0이라 max_connect_errors로 주소를 차단하지 않는다. 이 값을 켜면 blackbox의 주소가 차단될 수 있다.
+  - job_name: mysql-probe
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+      - targets: ['mysql:3306']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # nginx가 멈췄는지 본다(#84). 443은 클라이언트 인증서를 요구해서(AOP_VERIFY=on) 살아 있어도 실패하므로 80을 본다.
+  - job_name: nginx-probe
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ['http://nginx:80/healthz']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
   - job_name: prometheus
     static_configs:
       - targets: ['localhost:9090']
