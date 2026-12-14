@@ -6,7 +6,7 @@
 services:
   api:
     profiles: ["proxy"]
-    image: nginx:1.30.8-alpine
+    image: nginx:1.30.9-alpine
     environment:
       # 값을 바꾸면 compose가 설정이 달라진 것으로 보고 복제본을 교체 대상으로 삼는다(롤링 시험의 "새 버전").
       STUB_VERSION: ${STUB_VERSION:-1}
@@ -50,7 +50,7 @@ services:
   # 같은 역할을 한다. nginx의 신뢰 설정을 시험용으로 바꾸지 않고 운영 설정 그대로 방문자 IP 복원을 시험하려는 것이다.
   edge-client:
     profiles: ["proxy"]
-    image: nginx:1.30.8-alpine
+    image: nginx:1.30.9-alpine
     entrypoint: ["sleep", "infinity"]
     volumes:
       - ${TEST_CERT_DIR:-./ops/nginx/test/certs}:/certs:ro
