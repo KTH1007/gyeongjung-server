@@ -157,7 +157,7 @@ services:
 
   nginx:
     profiles: ["proxy"]
-    image: nginx:1.30.8-alpine
+    image: nginx:1.30.9-alpine
     <<: *shared-host
     # 마운트한 설정 파일의 내용 해시(prometheus와 같은 이유, #63)
     labels:
