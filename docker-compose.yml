@@ -284,7 +284,7 @@ services:
   # 메모리 한도는 서버에서 재지 않은 값이다.
   certbot:
     profiles: ["tls"]
-    image: certbot/dns-cloudflare:v5.10.0
+    image: certbot/dns-cloudflare:v5.11.0
     <<: *shared-host
     cpu_shares: 128
     volumes:
@@ -301,7 +301,7 @@ services:
   # 로컬에는 토큰이 없으므로 서버 설정(docker-compose.prod.yml)에서만 항상 뜬다. 메모리 한도는 서버에서 재지 않은 값이다.
   certbot-renew:
     profiles: ["tls-renew"]
-    image: certbot/dns-cloudflare:v5.10.0
+    image: certbot/dns-cloudflare:v5.11.0
     <<: *shared-host
     # 마운트한 설정 파일의 내용 해시(prometheus와 같은 이유, #63)
     labels:
