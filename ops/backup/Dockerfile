@@ -1,5 +1,5 @@
 # 백업 컨테이너. mysql 이미지에 mysqldump와 mysql 클라이언트가 있어서 그 위에 서버 밖 복사용 rclone만 얹는다.
-FROM rclone/rclone:1.76.0 AS rclone
+FROM rclone/rclone:1.76.1 AS rclone
 
 FROM mysql:8.4
 COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
