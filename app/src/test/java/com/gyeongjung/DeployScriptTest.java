@@ -54,6 +54,10 @@ class DeployScriptTest {
                     for s in ${FAKE_SERVICES:-}; do echo "$s"; done
                     exit 0
                     ;;
+                  logs)
+                    echo "nginx 로그: $(state running_app) emerg"
+                    exit 0
+                    ;;
                   exec)
                     [ -n "${FAKE_BACKUP_FAIL:-}" ] && exit 1
                     echo "backup-run" >> "$FAKE_STATE/events.log"
@@ -781,6 +785,8 @@ class DeployScriptTest {
         // then
         assertThat(result.exitCode()).isEqualTo(20);
         assertThat(result.output()).contains("nginx가 시간 안에 healthy가 되지 않았다");
+        // 롤백이 nginx를 이전 설정으로 다시 만들면 실패한 컨테이너의 로그는 사라진다
+        assertThat(result.output()).contains("nginx 로그: " + app(NEW) + " emerg");
         assertThat(result.events())
                 .containsSubsequence(up(NEW), up(OLD), smokeOn(OLD))
                 .doesNotContain(smokeOn(NEW));

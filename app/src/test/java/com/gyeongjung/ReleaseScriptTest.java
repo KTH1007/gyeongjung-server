@@ -28,6 +28,14 @@ class ReleaseScriptTest {
             exit "$(cat "$FAKE_STATE/exit" 2> /dev/null || echo 0)"
             """;
 
+    // 서버의 사전 점검 자리. 불린 태그와 커밋을 남기고 state/preflight_exit의 종료 코드로 끝난다.
+    private static final String FAKE_PREFLIGHT =
+            """
+            #!/bin/bash
+            echo "preflight $1 script=%s" >> "$FAKE_STATE/preflight.log"
+            exit "$(cat "$FAKE_STATE/preflight_exit" 2> /dev/null || echo 0)"
+            """;
+
     // 지금 도는 worker의 이미지 태그를 state/running에서 읽는다.
     private static final String FAKE_DOCKER =
             """
@@ -52,6 +60,7 @@ class ReleaseScriptTest {
         server = temp.resolve("server");
         Files.createDirectories(temp.resolve("state"));
         Files.createFile(temp.resolve("state/calls.log"));
+        Files.createFile(temp.resolve("state/preflight.log"));
         executable(Files.createDirectories(temp.resolve("bin")).resolve("docker"), FAKE_DOCKER);
 
         git(origin, "init", "-q", "-b", "main");
@@ -84,6 +93,7 @@ class ReleaseScriptTest {
                 .containsExactly("deploy " + second + " script=v2 config=v2 previous=" + first);
         assertThat(head()).isEqualTo(second);
         assertThat(Files.readString(server.resolve(".env"))).isEqualTo("DB_PASSWORD=secret\n");
+        assertThat(preflights()).as("수동 배포의 사전 점검은 러너가 먼저 한다").isEmpty();
     }
 
     @Test
@@ -153,6 +163,38 @@ class ReleaseScriptTest {
     }
 
     @Test
+    void 파일을_바꾸다_실패하면_원래_커밋으로_되돌리고_10으로_끝난다() throws IOException, InterruptedException {
+        // given: checkout이 파일 일부를 바꾼 뒤 실패한 상황(디스크 부족 등)
+        String second = commitVersion("v2");
+        failingGit("checkout");
+
+        // when
+        ProcessOutput result = release("deploy", second);
+
+        // then
+        assertThat(result.exitCode()).as(result.output()).isEqualTo(10);
+        assertThat(calls()).isEmpty();
+        assertThat(head()).isEqualTo(first);
+        assertThat(Files.readString(server.resolve("config.txt"))).isEqualTo("v1");
+        assertThat(git(server, "status", "--porcelain")).isEmpty();
+    }
+
+    @Test
+    void 파일을_바꾸다_실패하고_되돌리지도_못하면_사람이_봐야_하므로_30으로_끝난다() throws IOException, InterruptedException {
+        // given
+        String second = commitVersion("v2");
+        failingGit("checkout|reset");
+
+        // when
+        ProcessOutput result = release("deploy", second);
+
+        // then: 10은 "서버는 바뀌지 않았다"는 뜻이라 쓰면 안 된다
+        assertThat(result.exitCode()).as(result.output()).isEqualTo(30);
+        assertThat(result.output()).contains("일부만 바뀌었을 수 있다");
+        assertThat(calls()).isEmpty();
+    }
+
+    @Test
     void 배포_전_단계에서_멈추면_파일도_원래_커밋으로_되돌린다() throws IOException, InterruptedException {
         // given
         String second = commitVersion("v2");
@@ -185,6 +227,7 @@ class ReleaseScriptTest {
         commitFile("app/src/test/java/ATest.java", "시험");
         commitFile("shared/src/testFixtures/java/Fixture.java", "시험");
         String last = commitFile(".github/workflows/ci.yml", "워크플로");
+        preflightExits(12);
 
         // when
         ProcessOutput result = release("auto", last);
@@ -193,6 +236,24 @@ class ReleaseScriptTest {
         assertThat(result.exitCode()).as(result.output()).isEqualTo(4);
         assertThat(calls()).isEmpty();
         assertThat(head()).as("서버의 문서도 최신이 된다").isEqualTo(last);
+        assertThat(preflights()).as("배포하지 않으면 사전 점검도 하지 않는다").isEmpty();
+    }
+
+    @Test
+    void 자동_배포는_배포하기로_정한_뒤_새_커밋의_사전_점검을_하고_막히면_파일을_되돌리고_12로_끝난다()
+            throws IOException, InterruptedException {
+        // given
+        String second = commitVersion("v2");
+        preflightExits(12);
+
+        // when
+        ProcessOutput result = release("auto", second);
+
+        // then
+        assertThat(result.exitCode()).as(result.output()).isEqualTo(12);
+        assertThat(preflights()).containsExactly("preflight " + second + " script=v2");
+        assertThat(calls()).isEmpty();
+        assertThat(head()).isEqualTo(first);
     }
 
     @Test
@@ -313,10 +374,14 @@ class ReleaseScriptTest {
         running(latest);
 
         // when
+        Files.writeString(server.resolve(".gitignore"), ".env\n손으로 고침\n");
+        ProcessOutput dirty = release("deploy", old);
+        git(server, "checkout", "-q", "--", ".gitignore");
         ProcessOutput result = release("deploy", old);
 
         // then
         assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(dirty.exitCode()).as("옛 커밋이어도 손으로 고친 파일이 있으면 멈춘다").isEqualTo(10);
         assertThat(calls()).singleElement().asString().contains("deploy " + old, "config=v3");
         assertThat(head()).isEqualTo(latest);
     }
@@ -384,6 +449,7 @@ class ReleaseScriptTest {
     private String commitVersion(String version) throws IOException, InterruptedException {
         Files.writeString(origin.resolve("config.txt"), version);
         executable(origin.resolve("ops/deploy.sh"), FAKE_DEPLOY.formatted(version, version));
+        executable(origin.resolve("ops/preflight.sh"), FAKE_PREFLIGHT.formatted(version));
         return commitAll(version);
     }
 
@@ -416,6 +482,29 @@ class ReleaseScriptTest {
 
     private void running(String tag) throws IOException {
         Files.writeString(temp.resolve("state/running"), tag);
+    }
+
+    private void preflightExits(int code) throws IOException {
+        Files.writeString(temp.resolve("state/preflight_exit"), String.valueOf(code));
+    }
+
+    private List<String> preflights() throws IOException {
+        return Files.readAllLines(temp.resolve("state/preflight.log"));
+    }
+
+    // 정한 git 명령은 진짜로 실행한 뒤(파일이 바뀐다) 실패로 끝내서, 일부만 적용되고 실패한 상황을 흉내 낸다.
+    private void failingGit(String commands) throws IOException, InterruptedException {
+        String realGit = which("git");
+        executable(
+                temp.resolve("bin/git"),
+                """
+                #!/bin/bash
+                %s "$@"
+                code=$?
+                case "$1" in %s) exit 1 ;; esac
+                exit "$code"
+                """
+                        .formatted(realGit, commands));
     }
 
     private void deployExits(int code) throws IOException {

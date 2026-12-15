@@ -46,7 +46,7 @@ class RemoteDeployScriptTest {
     }
 
     @Test
-    void DEPLOY_AUTO가_정확히_1이면_자동_배포로_요청하고_바뀐_것이_없으면_4로_끝난다(@TempDir Path temp)
+    void DEPLOY_AUTO가_정확히_1이면_사전_점검_없이_자동_배포로_요청하고_바뀐_것이_없으면_4로_끝난다(@TempDir Path temp)
             throws IOException, InterruptedException {
         // when
         Result auto = run(temp.resolve("auto"), Map.of("DEPLOY_AUTO", "1"), TAG);
@@ -57,12 +57,14 @@ class RemoteDeployScriptTest {
                         Map.of("DEPLOY_AUTO", "1", "FAKE_DEPLOY_EXIT", "4"),
                         TAG);
 
-        // then
-        assertThat(auto.calls().get(1)).endsWith(" auto " + TAG);
+        // then: 문서만 바뀐 머지가 이웃 서비스 이상으로 사전 점검에 막혀 실패 알림이 가면 안 된다. 서버가 배포할지 정한 뒤에 점검한다
+        assertThat(auto.calls().get(0)).endsWith(" auto " + TAG);
+        assertThat(auto.calls().get(1)).endsWith(" preflight");
+        assertThat(manual.calls().get(0)).endsWith(" preflight " + TAG);
         assertThat(manual.calls().get(1)).endsWith(" deploy " + TAG);
         assertThat(nothing.exitCode()).isEqualTo(4);
         assertThat(nothing.output()).contains("배포할 변경이 없다");
-        assertThat(nothing.calls()).as("서버를 바꾸지 않았으면 다시 점검하지 않는다").hasSize(2);
+        assertThat(nothing.calls()).as("서버를 바꾸지 않았으면 다시 점검하지 않는다").hasSize(1);
     }
 
     @Test

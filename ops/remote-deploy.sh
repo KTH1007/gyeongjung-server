@@ -51,7 +51,14 @@ ssh_options=(-i "$key" -p "$port" -o IdentitiesOnly=yes -o BatchMode=yes -o Stri
 # 원격 명령은 항상 한 문자열로 넘긴다. 서버의 강제 명령이 정규식으로 다시 검사한다.
 remote() { "$ssh_bin" "${ssh_options[@]}" "$user@$host" "$1"; }
 
-if [ "${DEPLOY_SKIP_PREFLIGHT:-}" = 1 ]; then
+mode=deploy
+[ "${DEPLOY_AUTO:-}" = 1 ] && mode=auto
+
+# 자동 배포는 서버가 배포할 변경인지 먼저 정한 뒤 락 안에서 사전 점검을 한다. 여기서 먼저 하면 문서만 바뀐 머지도
+# 이웃 서비스 이상 같은 이유로 막혀 실패 알림이 간다.
+if [ "$mode" = auto ]; then
+    echo "사전 점검은 서버가 배포하기로 정한 뒤에 한다(자동 배포)"
+elif [ "${DEPLOY_SKIP_PREFLIGHT:-}" = 1 ]; then
     echo "사전 점검을 건너뛴다 (DEPLOY_SKIP_PREFLIGHT=1)"
 else
     echo "사전 점검: $tag"
@@ -67,8 +74,6 @@ else
     fi
 fi
 
-mode=deploy
-[ "${DEPLOY_AUTO:-}" = 1 ] && mode=auto
 echo "배포($mode): $tag"
 remote "$mode $tag"
 code=$?
@@ -80,7 +85,8 @@ case $code in
     20) echo "새 버전이 확인을 통과하지 못해서 이전 버전으로 되돌렸다. 이번 배포는 실패다" >&2 ;;
     30) echo "되돌림까지 실패했거나 되돌릴 이전 버전이 없다. 수동 조치가 필요하다 (docs/runbook.md)" >&2 ;;
     126) echo "서버가 이 명령을 받아들이지 않는다(허용되지 않은 명령). authorized_keys의 강제 명령 설정을 확인한다" >&2 ;;
-    255) echo "SSH 연결에 실패했다. 호스트, 포트, 키, 고정한 호스트 키(known_hosts)를 확인한다" >&2 ;;
+    12) echo "사전 점검에서 막혀서 배포하지 않았다 (서버는 바뀌지 않았다)" >&2 ;;
+    255) echo "SSH 연결에 실패했거나 도중에 끊겼다. 배포는 서버에서 끝까지 갔을 수 있으니 서버의 deploy.log와 도는 이미지 태그를 확인한다" >&2 ;;
     *) echo "배포가 종료 코드 ${code}로 끝났다" >&2 ;;
 esac
 

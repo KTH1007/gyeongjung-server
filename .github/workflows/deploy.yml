@@ -22,22 +22,40 @@ on:
 permissions:
   contents: read
 
-# 배포는 한 번에 하나만 돌고, 진행 중인 배포를 취소하지 않는다(중간에 끊기면 서버 상태가 애매해진다).
-concurrency:
-  group: deploy
-  cancel-in-progress: false
-
 jobs:
-  build:
-    # main의 커밋만 배포한다. 태그를 입력하면(롤백) 이미 올라간 이미지를 쓰므로 빌드하지 않는다.
-    # workflow_run의 branches는 PR의 브랜치 이름도 맞춰서, 포크에서 main이라는 브랜치로 연 PR도 걸린다. push만 받는다.
+  # 자동 배포를 할지 정한다. 스위치(AUTO_DEPLOY)와 main의 끝 커밋인지는 스크립트가 본다.
+  # workflow_run의 branches는 PR의 브랜치 이름도 맞춰서, 포크에서 main이라는 브랜치로 연 PR도 걸린다. push만 받는다.
+  gate:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (
+      ${{ github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 자동 배포 여부 정하기
+        id: gate
+        env:
+          AUTO_DEPLOY: ${{ vars.AUTO_DEPLOY }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: ops/auto-deploy-gate.sh
+
+  build:
+    needs: gate
+    # main의 커밋만 배포한다. 태그를 입력하면(롤백) 이미 올라간 이미지를 쓰므로 빌드하지 않는다.
+    # 수동 실행이면 gate가 건너뛰어지므로 !cancelled()로 건너뛴 gate를 기다리지 않는다.
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && (
         (github.event_name == 'workflow_dispatch' && inputs.tag == '') ||
-        (github.event_name == 'workflow_run' && vars.AUTO_DEPLOY == 'true' &&
-         github.event.workflow_run.conclusion == 'success' &&
-         github.event.workflow_run.event == 'push' &&
-         github.event.workflow_run.head_repository.full_name == github.repository)) }}
+        (github.event_name == 'workflow_run' && needs.gate.outputs.deploy == 'true')) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     permissions:
@@ -79,6 +97,11 @@ jobs:
         (needs.build.result == 'skipped' && github.event_name == 'workflow_dispatch')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # 배포는 한 번에 하나만 돌고, 진행 중인 배포를 취소하지 않는다(중간에 끊기면 서버 상태가 애매해진다). 대기는 하나만 남아서
+    # 워크플로 전체에 걸면 옛 커밋의 CI 재실행이 새 커밋의 대기 중인 실행을 밀어낸다. 그래서 gate를 통과한 배포 잡끼리만 줄을 세운다.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
     outputs:
       code: ${{ steps.deploy.outputs.code }}
       tag: ${{ steps.tag.outputs.tag }}
@@ -121,10 +144,13 @@ jobs:
           if [ "$code" -eq 4 ]; then exit 0; fi
           exit "$code"
 
-  # 자동 배포는 사람이 지켜보지 않으므로 결과를 디스코드로 알린다. 배포를 시도하지 않은 실행(자동 배포 꺼짐, CI 실패)은 알리지 않는다.
+  # 자동 배포는 사람이 지켜보지 않으므로 결과를 디스코드로 알린다. 배포를 시도하지 않은 실행(자동 배포 꺼짐, 끝 커밋이 아님, CI 실패)은
+  # 알리지 않는다. 게이트가 실패하면(main의 끝 커밋을 알지 못함) 배포가 조용히 빠지므로 알린다.
   notify:
-    needs: [build, deploy]
-    if: ${{ !cancelled() && (needs.build.result != 'skipped' || needs.deploy.result != 'skipped') }}
+    needs: [gate, build, deploy]
+    if: >-
+      ${{ !cancelled() && (needs.gate.result == 'failure' ||
+        needs.build.result != 'skipped' || needs.deploy.result != 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

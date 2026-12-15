@@ -138,18 +138,40 @@ class DeployWorkflowTest {
     }
 
     @Test
-    void 자동_배포는_스위치가_켜져_있고_main에_push된_커밋의_CI가_성공했을_때만_빌드한다() throws IOException {
+    void 자동_배포는_main에_push된_커밋의_CI가_성공했을_때만_게이트를_돌린다() throws IOException {
         // given
-        String condition = String.valueOf(job("build").get("if")).replaceAll("\\s+", " ");
+        String condition = String.valueOf(job("gate").get("if")).replaceAll("\\s+", " ");
 
         // then: workflow_run의 branches는 PR의 브랜치 이름도 맞추므로, 포크에서 main이라는 브랜치로 연 PR은 push가 아니라서 걸러야 한다
         assertThat(condition)
                 .contains(
                         "github.event_name == 'workflow_run'",
-                        "vars.AUTO_DEPLOY == 'true'",
+                        "github.ref == 'refs/heads/main'",
                         "github.event.workflow_run.conclusion == 'success'",
                         "github.event.workflow_run.event == 'push'",
-                        "github.event.workflow_run.head_repository.full_name == github.repository",
+                        "github.event.workflow_run.head_repository.full_name == github.repository");
+    }
+
+    @Test
+    void 스위치와_최신_커밋_여부는_스크립트가_정하고_빌드는_그_결과로만_돈다() throws IOException {
+        // given
+        Map<Object, Object> step =
+                steps("gate").stream()
+                        .filter(s ->
+                                String.valueOf(s.get("run")).contains("ops/auto-deploy-gate.sh"))
+                        .findFirst()
+                        .orElseThrow();
+        String build = String.valueOf(job("build").get("if")).replaceAll("\\s+", " ");
+
+        // then: 표현식의 문자열 비교는 대소문자를 가리지 않아서 TRUE도 통과한다. 스위치는 스크립트가 정확히 비교한다
+        assertThat(text()).doesNotContain("vars.AUTO_DEPLOY ==");
+        assertThat(map(step.get("env")))
+                .containsEntry("AUTO_DEPLOY", "${{ vars.AUTO_DEPLOY }}")
+                .containsEntry("HEAD_SHA", "${{ github.event.workflow_run.head_sha }}");
+        assertThat(job("build").get("needs")).isEqualTo("gate");
+        assertThat(build)
+                .contains(
+                        "needs.gate.outputs.deploy == 'true'",
                         "github.event_name == 'workflow_dispatch' && inputs.tag == ''");
     }
 
@@ -205,9 +227,13 @@ class DeployWorkflowTest {
                         .reduce("", String::concat);
 
         // then
-        assertThat(notify.get("needs")).isEqualTo(List.of("build", "deploy"));
+        assertThat(notify.get("needs")).isEqualTo(List.of("gate", "build", "deploy"));
+        // 게이트가 main의 끝 커밋을 알지 못해 실패하면 배포가 조용히 빠지므로 그것도 알린다
         assertThat(String.valueOf(notify.get("if")))
-                .contains("!cancelled()", "needs.build.result != 'skipped'");
+                .contains(
+                        "!cancelled()",
+                        "needs.gate.result == 'failure'",
+                        "needs.build.result != 'skipped'");
         assertThat(run).contains("ops/notify-deploy.sh");
         assertThat(notify.get("timeout-minutes")).isInstanceOf(Integer.class);
     }
@@ -231,10 +257,12 @@ class DeployWorkflowTest {
                 .contains("github.ref == 'refs/heads/main'");
         assertThat(String.valueOf(job("deploy").get("if")))
                 .contains("github.ref == 'refs/heads/main'");
-        assertThat(map(workflow().get("concurrency")))
+        // 워크플로 단위로 걸면 옛 커밋의 CI 재실행이 최신 커밋의 대기 중인 실행을 밀어낸다. 게이트를 통과한 배포 잡끼리만 줄을 세운다
+        assertThat(workflow()).doesNotContainKey("concurrency");
+        assertThat(map(job("deploy").get("concurrency")))
                 .containsEntry("group", "deploy")
                 .containsEntry("cancel-in-progress", false);
-        for (String name : List.of("build", "deploy", "notify")) {
+        for (String name : List.of("gate", "build", "deploy", "notify")) {
             assertThat(job(name).get("timeout-minutes")).isInstanceOf(Integer.class);
         }
     }
