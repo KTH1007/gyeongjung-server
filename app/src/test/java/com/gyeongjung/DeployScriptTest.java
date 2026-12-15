@@ -45,6 +45,7 @@ class DeployScriptTest {
                       worker) [ -n "$(state running_app)" ] && echo worker-cid ;;
                       backup) [ -n "$(state running_backup)" ] && echo backup-cid ;;
                       mysql) [ -n "$(state running_mysql)" ] && echo mysql-cid ;;
+                      nginx) echo nginx-cid ;;
                     esac
                     exit 0
                     ;;
@@ -75,7 +76,9 @@ class DeployScriptTest {
                     if [ "$4" = "worker-cid" ]; then state running_app; else state running_backup; fi
                     ;;
                   *Health.Status*)
-                    if [ "$(state running_app)" = "${FAKE_HEALTH_BAD_IMAGE:-none}" ]; then
+                    if [ "$4" = nginx-cid ]; then
+                      if [ "$(state running_app)" = "${FAKE_NGINX_BAD_IMAGE:-none}" ]; then echo starting; else echo healthy; fi
+                    elif [ "$(state running_app)" = "${FAKE_HEALTH_BAD_IMAGE:-none}" ]; then
                       echo "${FAKE_HEALTH_BAD_STATUS:-unhealthy}"
                     else
                       echo healthy
@@ -124,6 +127,16 @@ class DeployScriptTest {
             #!/bin/bash
             echo "rolling service=$1 APP_IMAGE=${APP_IMAGE:-} BACKUP_IMAGE=${BACKUP_IMAGE:-} COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-}" >> "$FAKE_STATE/events.log"
             [ "${APP_IMAGE:-}" = "${FAKE_ROLLING_FAIL_IMAGE:-none}" ] && exit 10
+            exit 0
+            """;
+
+    // 서버 파일을 되돌리는 스크립트 자리. 불린 커밋을 남기고, 되돌아간 것처럼 설정 파일 하나를 이전 내용으로 바꾼다.
+    private static final String FAKE_SYNC =
+            """
+            #!/bin/bash
+            echo "sync $1" >> "$FAKE_STATE/events.log"
+            [ -n "${FAKE_SYNC_FAIL:-}" ] && exit 1
+            [ -n "${FAKE_RULES:-}" ] && echo "# 이전 설정" > "$FAKE_RULES"
             exit 0
             """;
 
@@ -685,6 +698,95 @@ class DeployScriptTest {
     }
 
     @Test
+    void 롤백할_때_이전_커밋을_알면_설정_파일도_되돌리고_그_설정의_해시로_올린다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        Path root = ConfigMounts.copyOps(temp.resolve("repo"));
+        Path rules = root.resolve("ops/grafana/alerting/rules.yml");
+        Map<String, String> newConfig = ConfigMounts.hashEnvironment(root);
+        runningOn(temp, OLD);
+
+        // when
+        Result result =
+                deployFrom(
+                        root,
+                        temp,
+                        Map.of(
+                                "FAKE_HEALTH_BAD_IMAGE", app(NEW),
+                                "FAKE_RULES", rules.toString(),
+                                "PREVIOUS_COMMIT", OLD),
+                        NEW);
+
+        // then: 설정이 실패의 원인이면 이미지만 되돌려서는 낫지 않는다(#61)
+        assertThat(result.exitCode()).isEqualTo(20);
+        assertThat(result.events()).containsSubsequence(up(NEW), "sync " + OLD, up(OLD));
+        Map<String, String> oldConfig = ConfigMounts.hashEnvironment(root);
+        assertThat(oldConfig).isNotEqualTo(newConfig);
+        assertThat(upHashes(temp)).containsExactly(newConfig, oldConfig);
+    }
+
+    @Test
+    void 설정_파일을_되돌리지_못해도_이미지는_되돌린다(@TempDir Path temp) throws IOException, InterruptedException {
+        // given
+        runningOn(temp, OLD);
+
+        // when
+        Result result =
+                deploy(
+                        temp,
+                        Map.of(
+                                "FAKE_HEALTH_BAD_IMAGE",
+                                app(NEW),
+                                "FAKE_SYNC_FAIL",
+                                "1",
+                                "PREVIOUS_COMMIT",
+                                OLD),
+                        NEW);
+
+        // then
+        assertThat(result.exitCode()).isEqualTo(20);
+        assertThat(result.events()).containsSubsequence("sync " + OLD, up(OLD), smokeOn(OLD));
+        assertThat(result.output()).contains("설정 파일을 되돌리지 못했다");
+    }
+
+    @Test
+    void 성공한_배포는_설정_파일을_되돌리지_않는다(@TempDir Path temp) throws IOException, InterruptedException {
+        // given
+        runningOn(temp, OLD);
+
+        // when
+        Result result = deploy(temp, Map.of("PREVIOUS_COMMIT", OLD), NEW);
+
+        // then
+        assertThat(result.exitCode()).isZero();
+        assertThat(result.events()).noneMatch(event -> event.startsWith("sync"));
+    }
+
+    @Test
+    void nginx가_healthy가_되지_않으면_되돌린다(@TempDir Path temp) throws IOException, InterruptedException {
+        // given: worker는 멀쩡한데 nginx 설정이 잘못돼 뜨지 못한다
+        runningOn(temp, OLD);
+
+        // when
+        Result result =
+                deploy(
+                        temp,
+                        Map.of(
+                                "FAKE_SERVICES",
+                                "mysql worker backup nginx",
+                                "FAKE_NGINX_BAD_IMAGE",
+                                app(NEW)),
+                        NEW);
+
+        // then
+        assertThat(result.exitCode()).isEqualTo(20);
+        assertThat(result.output()).contains("nginx가 시간 안에 healthy가 되지 않았다");
+        assertThat(result.events())
+                .containsSubsequence(up(NEW), up(OLD), smokeOn(OLD))
+                .doesNotContain(smokeOn(NEW));
+    }
+
+    @Test
     void 해시를_계산하지_못하면_아무것도_바꾸지_않고_10으로_끝난다(@TempDir Path temp)
             throws IOException, InterruptedException {
         // given
@@ -800,6 +902,7 @@ class DeployScriptTest {
         install(temp.resolve("smoke.sh"), FAKE_SMOKE);
         install(temp.resolve("prune.sh"), FAKE_PRUNE);
         install(temp.resolve("rolling.sh"), FAKE_ROLLING);
+        install(temp.resolve("sync.sh"), FAKE_SYNC);
         return state;
     }
 
@@ -816,6 +919,8 @@ class DeployScriptTest {
         env.put("SMOKE_COMMAND", temp.resolve("smoke.sh").toString());
         env.put("PRUNE_COMMAND", temp.resolve("prune.sh").toString());
         env.put("ROLLING_COMMAND", temp.resolve("rolling.sh").toString());
+        env.put("SYNC_COMMAND", temp.resolve("sync.sh").toString());
+        env.remove("PREVIOUS_COMMIT");
         env.putAll(scenario);
     }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 이미지 태그(커밋 해시)를 받아 서버에 배포한다. 새 버전이 확인을 통과하지 못하면 이전 이미지로 되돌린다.
+# PREVIOUS_COMMIT(ops/release.sh가 넘긴다)이 있으면 되돌릴 때 서버의 설정 파일도 그 커밋으로 맞춘다.
 # api 서비스가 있으면 worker 등은 한꺼번에 교체하고 api는 그 뒤에 ops/rolling.sh로 한 개씩 교체한다.
 # 사용법: IMAGE_REGISTRY=ghcr.io/<소유자> ops/deploy.sh <태그>
 # 종료 코드: 0 성공, 2 입력 오류, 10 배포 전 단계 실패(아무것도 바꾸지 않음),
@@ -29,6 +30,7 @@ smoke_attempts=${SMOKE_ATTEMPTS:-10}
 smoke_command=${SMOKE_COMMAND:-ops/smoke.sh}
 prune_command=${PRUNE_COMMAND:-ops/prune-images.sh}
 rolling_command=${ROLLING_COMMAND:-ops/rolling.sh}
+sync_command=${SYNC_COMMAND:-ops/sync-repo.sh}
 
 new_app="$IMAGE_REGISTRY/gyeongjung-server:$tag"
 new_backup="$IMAGE_REGISTRY/gyeongjung-backup:$tag"
@@ -53,24 +55,30 @@ running_image() { # 서비스 이름
     [ -n "$cid" ] && docker inspect -f '{{.Config.Image}}' "$cid"
 }
 
-# worker가 healthy가 될 때까지 기다린다. unhealthy이면 바로, 시간 안에 준비되지 않아도 실패한다.
-wait_healthy() {
+# 서비스가 healthy가 될 때까지 기다린다. unhealthy이면 바로, 시간 안에 준비되지 않아도 실패한다.
+wait_healthy() { # 서비스 이름
     local cid status attempt=1
     while [ "$attempt" -le "$health_attempts" ]; do
-        cid=$(compose ps -q worker 2>/dev/null)
+        cid=$(compose ps -q "$1" 2>/dev/null)
         status=$([ -n "$cid" ] && docker inspect -f '{{.State.Health.Status}}' "$cid" 2>/dev/null)
         case "$status" in
             healthy) return 0 ;;
             unhealthy)
-                echo "worker가 unhealthy다" >&2
+                echo "$1가 unhealthy다" >&2
                 return 1
                 ;;
         esac
         sleep "$poll"
         attempt=$((attempt + 1))
     done
-    echo "worker가 시간 안에 healthy가 되지 않았다" >&2
+    echo "$1가 시간 안에 healthy가 되지 않았다" >&2
     return 1
+}
+
+# 스모크는 worker와 Prometheus만 본다. nginx가 설정 오류로 못 뜨면 외부 접속이 끊긴 채 배포가 성공으로 끝난다.
+wait_nginx() {
+    [ "$has_nginx" -eq 1 ] || return 0
+    wait_healthy nginx
 }
 
 # Prometheus가 새 worker를 다시 긁기까지 몇 초 걸려서 스모크는 처음 몇 번 실패할 수 있다.
@@ -99,30 +107,47 @@ roll_api() { # 앱 이미지, 백업 이미지
 
 # 지정한 이미지로 교체하고 준비될 때까지 기다린 뒤 api를 롤링하고 스모크로 확인한다.
 release() { # 앱 이미지, 백업 이미지
-    compose_up "$1" "$2" && wait_healthy && roll_api "$1" "$2" && run_smoke
+    compose_up "$1" "$2" && wait_healthy worker && wait_nginx && roll_api "$1" "$2" && run_smoke
 }
 
-# api가 있으면 api만 롤링으로 교체하고 나머지는 한꺼번에 교체한다. compose가 api까지 한꺼번에 바꾸면 복제본이 모두 내려가는 순간이 생긴다.
-# 서비스 목록을 읽지 못하면 롤링해야 할지 알 수 없으므로 이미지를 받기 전에 아무것도 바꾸지 않고 멈춘다.
-if ! services=$(compose config --services 2>/dev/null); then
-    echo "compose 설정을 읽지 못해서 배포하지 않는다" >&2
-    exit 10
-fi
-has_api=0
-others=""
-for service in $services; do
-    if [ "$service" = api ]; then has_api=1; else others="$others $service"; fi
-done
+# 설정 파일에서 배포에 필요한 값을 읽는다. 되돌리면서 설정 파일이 바뀌면 다시 읽어야 한다.
+load_config() {
+    local service line config_hashes
+    # api가 있으면 api만 롤링으로 교체하고 나머지는 한꺼번에 교체한다. compose가 api까지 한꺼번에 바꾸면 복제본이 모두 내려가는 순간이 생긴다.
+    # 서비스 목록을 읽지 못하면 롤링해야 할지 알 수 없으므로 실패로 끝낸다.
+    if ! services=$(compose config --services 2>/dev/null); then
+        echo "compose 설정을 읽지 못했다" >&2
+        return 1
+    fi
+    has_api=0
+    has_nginx=0
+    others=""
+    for service in $services; do
+        if [ "$service" = api ]; then has_api=1; else others="$others $service"; fi
+        if [ "$service" = nginx ]; then has_nginx=1; fi
+    done
 
-# 마운트한 설정 파일의 내용 해시를 서비스별 환경변수로 내보낸다. compose 파일이 이 값을 서비스 라벨로 달아서, 설정 파일 내용만 바뀐
-# 서비스도 `up -d`에서 다시 만들어진다(파일 하나를 마운트한 컨테이너는 파일이 바뀌어도 옛 내용을 보고, Grafana는 시작 때만 읽는다. #63).
-# 롤백도 같은 값으로 올린다. 되돌리는 것은 이미지이고 설정 파일은 서버에 있는 그대로다. 계산하지 못하면(마운트할 파일이 없음)
-# 아무것도 바꾸지 않고 멈춘다.
-if ! config_hashes=$(ops/config-hash.sh --env); then
-    echo "설정 파일의 해시를 계산하지 못해서 배포하지 않는다" >&2
+    # 마운트한 설정 파일의 내용 해시를 서비스별 환경변수로 내보낸다. compose 파일이 이 값을 서비스 라벨로 달아서, 설정 파일 내용만 바뀐
+    # 서비스도 `up -d`에서 다시 만들어진다(파일 하나를 마운트한 컨테이너는 파일이 바뀌어도 옛 내용을 보고, Grafana는 시작 때만 읽는다. #63).
+    if ! config_hashes=$(ops/config-hash.sh --env); then
+        echo "설정 파일의 해시를 계산하지 못했다" >&2
+        return 1
+    fi
+    while IFS= read -r line; do export "$line"; done <<< "$config_hashes"
+}
+
+# 이전 버전이 쓰던 설정 파일로 되돌린다. 되돌리지 못하면 지금 설정 그대로 이미지만 되돌린다.
+restore_config() {
+    [ -n "${PREVIOUS_COMMIT:-}" ] || return 0
+    if ! "$sync_command" "$PREVIOUS_COMMIT" || ! load_config; then
+        echo "설정 파일을 되돌리지 못했다. 이미지만 되돌린다: $PREVIOUS_COMMIT" >&2
+    fi
+}
+
+if ! load_config; then
+    echo "아무것도 바꾸지 않고 멈춘다" >&2
     exit 10
 fi
-while IFS= read -r line; do export "$line"; done <<< "$config_hashes"
 
 previous_app=$(running_image worker)
 previous_backup=$(running_image backup)
@@ -166,6 +191,7 @@ fi
 
 echo "이전 버전으로 되돌린다: $previous_app"
 rollback_backup=${previous_backup:-$new_backup}
+restore_config
 if release "$previous_app" "$rollback_backup"; then
     # 실패한 이미지가 "남길 2개" 자리를 차지해서 마지막 정상 이미지가 정리되지 않게 지운다.
     remove_failed_image "$new_app" "$previous_app"

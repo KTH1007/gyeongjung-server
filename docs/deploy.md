@@ -1,34 +1,38 @@
 # 배포 문서
 
-경중또늦네를 서버에 올리고 갱신하는 방법과 그렇게 한 이유를 적는다. 서버 쪽 준비(사용자, 키, 설치)는 한 번만 하고, 그 뒤의 배포는 GitHub에서 버튼 한 번이다. 스크립트와 SSH 제한, 롤링, 롤백은 로컬에서 진짜 docker와 임시 sshd로 확인했다. 서버와 GitHub 러너에서 처음 해 보는 것은 첫 배포(#14)에서 확인하고 이 문서에 반영한다.
+경중또늦네를 서버에 올리고 갱신하는 방법과 그렇게 한 이유를 적는다. 서버 쪽 준비(사용자, 키, 설치)는 한 번만 하고, 그 뒤의 배포는 main에 머지하면 저절로 된다(#61. 사람이 버튼으로 할 수도 있다). 스크립트와 SSH 제한, 롤링, 롤백은 로컬에서 진짜 docker와 임시 sshd로 확인했다. 서버와 GitHub 러너에서 처음 해 보는 것은 첫 배포(#14)에서 확인하고 이 문서에 반영한다.
 
 이 저장소는 공개라서 서버 주소, 같은 서버의 다른 서비스가 쓰는 포트, 서버의 보안 상태는 여기에 적지 않는다. 그런 기록은 저장소 밖에 둔다.
 
 ## 한눈에 보기
 ```
-GitHub Actions의 deploy 워크플로 (수동 실행, main 브랜치만)
+GitHub Actions의 deploy 워크플로 (main의 CI가 성공하면 자동, 또는 수동 실행. main 브랜치만)
   ├─ build 잡: ARM 러너에서 이미지 두 개(서버, 백업)를 빌드해 ghcr.io에 올린다      ops/build-push.sh
-  └─ deploy 잡: SSH로 서버에 사전 점검과 배포를 요청한다                          ops/remote-deploy.sh
-        서버: sshd 강제 명령 → 락 → 배포                                           ops/ssh-deploy.sh → ops/lock-run.py → ops/deploy.sh
-              이미지 받기 → 배포 직전 백업 → 교체(worker는 내렸다 올림, api는 롤링) → 확인 → 실패하면 롤백
+  ├─ deploy 잡: SSH로 서버에 사전 점검, 배포, 배포 뒤 점검을 요청한다              ops/remote-deploy.sh
+  │     서버: sshd 강제 명령 → 락 → 서버 파일을 그 커밋으로 맞춤 → 배포              ops/ssh-deploy.sh → ops/lock-run.py → ops/release.sh → ops/sync-repo.sh, ops/deploy.sh
+  │           이미지 받기 → 배포 직전 백업 → 교체(worker는 내렸다 올림, api는 롤링) → 확인 → 실패하면 이미지와 설정을 롤백
+  └─ notify 잡: 결과를 디스코드로 알린다                                         ops/notify-deploy.sh
 ```
 - 서버는 코드를 빌드하지 않는다. 같은 서버의 다른 서비스(모각작)의 CPU와 메모리를 쓰지 않으려고 완성된 이미지를 받기만 한다.
 - 이미지 태그는 커밋 해시이고 `latest`는 만들지 않는다. 롤백은 이전 커밋 해시로 같은 배포를 다시 하는 것이다.
-- 지금은 사람이 버튼을 눌러 시작한다. 자동 배포는 #61에서 정한다.
+- main에 머지하면 CI가 끝난 뒤 자동으로 배포한다(아래 "자동 배포"). 저장소 변수 `AUTO_DEPLOY`로 끄고 켠다.
 
 ## 구성 요소
 | 파일 | 어디서 | 하는 일 |
 |---|---|---|
 | `.github/workflows/deploy.yml` | GitHub | 위 흐름을 잇는다. 로직은 아래 스크립트에 있고 이 파일은 연결만 한다 |
 | `ops/build-push.sh` | 러너 | 서버와 백업 이미지를 `linux/arm64`로 **둘 다 빌드한 뒤** 올린다 |
-| `ops/remote-deploy.sh` | 러너 | 고정한 호스트 키로 접속해 `preflight`, `deploy`를 차례로 요청하고 종료 코드의 뜻을 알려준다 |
-| `ops/ssh-deploy.sh` | 서버 | 배포 키의 강제 명령. `deploy <태그>`와 `preflight [<태그>]`만 받고 나머지는 거부, 호출 기록을 남긴다 |
+| `ops/remote-deploy.sh` | 러너 | 고정한 호스트 키로 접속해 `preflight`, `deploy`(자동이면 `auto`), 배포 뒤 `preflight`를 차례로 요청하고 종료 코드의 뜻을 알려준다 |
+| `ops/ssh-deploy.sh` | 서버 | 배포 키의 강제 명령. `deploy <태그>`, `auto <태그>`, `preflight [<태그>]`만 받고 나머지는 거부, 호출 기록을 남긴다 |
 | `ops/lock-run.py` | 서버 | 배포가 한 번에 하나만 돌게 파일 락을 잡는다 |
 | `ops/preflight.sh` | 서버 | 읽기 전용 사전 점검(Docker, Compose 2.24 이상, python3, 포트, 디스크 8GB, 메모리 4GB, `.env`, 인증서 토큰 파일, 레지스트리, 이미지 태그, 이웃 서비스 상태) |
-| `ops/deploy.sh` | 서버 | 이미지 받기, 배포 직전 백업, 교체, 확인, 롤백 |
+| `ops/release.sh` | 서버 | 서버 파일을 배포할 커밋으로 맞춘 뒤 그 커밋의 `deploy.sh`를 부른다. 자동 배포면 바뀐 것이 없을 때 건너뛴다 |
+| `ops/sync-repo.sh` | 서버 | 서버 저장소를 main에 머지된 그 커밋으로 맞춘다. 서버에서 고친 파일이 있으면 멈춘다 |
+| `ops/deploy.sh` | 서버 | 이미지 받기, 배포 직전 백업, 교체, 확인(worker, nginx, 스모크), 롤백(이전 커밋을 알면 설정 파일도) |
 | `ops/rolling.sh` | 서버 | api 복제본을 한 개씩 교체(api가 생기면 `deploy.sh`가 부른다) |
 | `ops/smoke.sh` | 서버 | 배포 직후 확인(worker 헬스, Prometheus 타깃) |
 | `ops/prune-images.sh` | 서버 | 우리 이미지의 오래된 태그만 정리(최신 2개와 실행 중인 것은 남김) |
+| `ops/notify-deploy.sh` | 러너 | 배포 결과를 디스코드로 알린다(배포할 변경이 없으면 알리지 않음) |
 
 `docker-compose.yml`과 `docker-compose.prod.yml`이 서버 구성이고, `docker-compose.alerting.yml`은 알림을 켤 때만 더한다. `docker-compose.local.yml`, `docker-compose.nginx-test.yml`, `docker-compose.backup-test.yml`은 로컬과 시험 전용이라 서버 `.env`의 `COMPOSE_FILE`에 넣지 않는다.
 
@@ -54,21 +58,20 @@ GitHub Actions의 deploy 워크플로 (수동 실행, main 브랜치만)
 서버에 쓰는 모든 단계는 사용자의 승인을 받고 한 번에 하나씩 한다.
 
 ### 1. 배포 사용자와 설치 폴더
-배포 키가 유출돼도 피해를 줄이려고, 배포 전용 사용자를 따로 만들고 **관리자가 검토한 스크립트만** 실행하게 한다. 배포 사용자는 docker 그룹에 들어가야 하는데 docker 그룹은 사실상 root 권한이라서, 스크립트와 compose 파일을 이 사용자가 고칠 수 없어야 제한이 의미가 있다.
+배포 키가 유출돼도 피해를 줄이려고, 배포 전용 사용자를 따로 만들고 SSH로는 **강제 명령에 적힌 일만** 하게 한다(아래 4).
 
 ```
 sudo adduser --disabled-password --gecos "" gyeongjung-deploy
 sudo usermod -aG docker gyeongjung-deploy
-sudo mkdir -p /opt/gyeongjung && sudo chown <관리 계정>: /opt/gyeongjung
-git clone https://github.com/KTH1007/gyeongjung-server.git /opt/gyeongjung
+sudo mkdir -p /opt/gyeongjung && sudo chown gyeongjung-deploy: /opt/gyeongjung
+sudo -H -u gyeongjung-deploy git clone https://github.com/KTH1007/gyeongjung-server.git /opt/gyeongjung
 ```
-- `/opt/gyeongjung`의 파일은 관리 계정 소유이고 배포 사용자는 읽기와 실행만 한다. `ops/`나 compose 파일이 바뀐 배포 전에는 관리자가 먼저 `git pull`로 갱신한다.
-- 배포 사용자가 쓸 수 있는 곳은 자기 홈(`~/.gyeongjung`의 호출 기록과 락)과 서버 `.env` 하나뿐이다.
-- 쓸 수 없는지 확인한다. 아래 셋 모두 "쓸 수 없음"이 나와야 한다.
+- `/opt/gyeongjung`은 **배포 사용자 소유**다(#61, 2026-12-15 결정). 배포가 서버 파일을 배포할 커밋으로 직접 맞추기 때문이다(아래 "자동 배포"). 관리자가 git 명령을 쓸 때도 `sudo -H -u gyeongjung-deploy git ...`로 한다(관리 계정으로 하면 git이 소유자가 다른 저장소라며 거부한다).
+- 전에는 이 폴더를 관리 계정 소유로 두고 배포 사용자가 스크립트를 고칠 수 없게 했다. 그러나 배포 사용자는 docker 그룹이라 사실상 root이고, 키로 할 수 있는 일은 이미 강제 명령이 막는다. 그래서 막는 자리를 파일 권한에서 **"main에 머지된 커밋만 서버에 놓는다"**(`ops/sync-repo.sh`)와 **강제 명령 줄을 배포 사용자가 못 고침**(`authorized_keys`는 root 소유)으로 옮겼다. 남는 위험은 "main에 머지할 수 있는 사람이 서버를 바꿀 수 있다"이고, main은 PR과 CI 통과 없이는 바뀌지 않는다(GitHub 규칙 `protect-main`). GitHub 계정이 털리면 서버도 털리므로 GitHub 2단계 인증을 켠다.
+- 강제 명령 줄을 배포 사용자가 고칠 수 없는지 확인한다. "쓸 수 없음"이 나와야 한다.
   ```
-  for f in /opt/gyeongjung/ops/deploy.sh /opt/gyeongjung/ops /opt/gyeongjung/docker-compose.prod.yml; do
-    sudo -u gyeongjung-deploy test -w "$f" && echo "쓸 수 있음(잘못) $f" || echo "쓸 수 없음 $f"
-  done
+  f=~gyeongjung-deploy/.ssh/authorized_keys
+  sudo -u gyeongjung-deploy test -w "$f" && echo "쓸 수 있음(잘못) $f" || echo "쓸 수 없음 $f"
   ```
 - 서버에 `python3`와 `curl`이 있어야 한다(`rolling.sh`, `lock-run.py`, `smoke.sh`가 쓴다). `preflight`가 `python3`는 락이 쓰는 `fcntl`까지 불러와서 확인한다.
 
@@ -116,7 +119,7 @@ ssh-keygen -t ed25519 -N "" -C gyeongjung-deploy -f ./gyeongjung-deploy
 command="/opt/gyeongjung/ops/ssh-deploy.sh ghcr.io/<소유자 소문자>",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-user-rc ssh-ed25519 AAAA... gyeongjung-deploy
 ```
 - 레지스트리는 이 줄의 인자로 고정돼 호출자가 바꿀 수 없다. ghcr는 소문자 이름만 받는다(`KTH1007` → `kth1007`).
-- 이 키로는 `deploy <태그>`와 `preflight [<태그>]`만 실행된다. 다른 명령, 셸, 포트 포워딩, pty는 거부된다.
+- 이 키로는 `deploy <태그>`, `auto <태그>`, `preflight [<태그>]`만 실행된다. 다른 명령, 셸, 포트 포워딩, pty는 거부된다. 태그는 main에 머지된 커밋이어야 하고 아니면 서버 파일을 바꾸지 않고 10으로 끝난다.
 
 ### 5. GitHub 설정 (사용자가 직접)
 저장소 Settings → Secrets and variables → Actions에 비밀 4개를 등록한다. 개인 키 파일은 아래 6단계의 확인이 끝난 뒤에 지운다.
@@ -127,6 +130,9 @@ command="/opt/gyeongjung/ops/ssh-deploy.sh ghcr.io/<소유자 소문자>",no-pty
 | `DEPLOY_USER` | `gyeongjung-deploy` |
 | `DEPLOY_SSH_KEY` | 개인 키 파일 내용 전체 |
 | `DEPLOY_KNOWN_HOSTS` | 서버 호스트 키 한 줄(`<호스트> ssh-ed25519 AAAA...`) |
+| `DEPLOY_DISCORD_WEBHOOK_URL` | 배포 결과 알림용 디스코드 웹훅(선택, #61). 없으면 알리지 않는다. 서버의 `DISCORD_WEBHOOK_URL`과 따로 만들기를 권한다. 하나가 유출됐을 때 다른 쪽을 그대로 둘 수 있다 |
+
+변수(Variables) 탭에는 `AUTO_DEPLOY`를 둔다. 값이 정확히 `true`일 때만 자동 배포를 한다(아래 "자동 배포").
 
 호스트 키는 믿을 수 있는 곳에서 받아 **지문을 서버와 대조**한다. 서버에서 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`로 지문을 보고, 내 컴퓨터에서 `ssh-keyscan -t ed25519 <호스트>`로 받은 키의 지문(`ssh-keygen -lf -`)과 같은지 본다. 워크플로는 이 값으로 호스트 키를 고정하고 처음 보는 호스트나 다른 키는 접속하지 않는다.
 
@@ -166,44 +172,78 @@ nginx는 `tls-certs` 볼륨에 인증서가 없으면 뜨지 않는다. Let's En
 - 메모리 한도(`certbot`과 `certbot-renew` 256MiB, `blackbox` 64MiB): 배포 직후 유휴 상태에서 `certbot-renew`와 `blackbox`는 각각 약 3.6MiB였고 스테이징과 운영 발급은 한도 안에서 끝났다. 갱신이 도는 동안의 사용량은 재지 못했다.
 
 ## 배포하기
+평소에는 main에 머지하면 자동으로 배포된다(아래 "자동 배포"). 손으로 배포하는 방법은 아래와 같고, 롤백과 자동 배포를 꺼 둔 때에 쓴다.
 1. GitHub → Actions → **deploy** → Run workflow. Branch는 `main`이어야 한다(다른 브랜치는 두 잡이 건너뛰어진다).
 2. `tag`는 비워 둔다. 비우면 그 커밋을 ARM 러너에서 빌드해 ghcr에 올리고 같은 태그로 배포한다.
-3. 서버에서 사전 점검 → 배포가 차례로 돈다. 실행 로그에 각 단계가 나오고, 서버의 `~gyeongjung-deploy/.gyeongjung/deploy.log`에 호출 기록이 남는다.
+3. 서버에서 사전 점검 → 배포 → 배포 뒤 점검이 차례로 돈다. 실행 로그에 각 단계가 나오고, 서버의 `~gyeongjung-deploy/.gyeongjung/deploy.log`에 호출 기록이 남는다.
 
-배포 한 번의 순서(`ops/deploy.sh`):
+배포 한 번의 순서(`ops/release.sh`와 `ops/deploy.sh`):
+0. 서버 파일(`ops/`, compose)을 배포할 커밋으로 맞춘다(`ops/sync-repo.sh`). main에 없는 커밋이거나 서버에서 고친 파일이 있으면 아무것도 바꾸지 않고 10으로 멈춘다. 그 뒤로는 **그 커밋의** `deploy.sh`가 돈다.
 1. compose 설정을 읽고(api 서비스가 있는지 본다) 마운트한 설정 파일의 해시를 계산한다(`ops/config-hash.sh`). 계산하지 못하면 아무것도 바꾸지 않고 10으로 멈춘다.
 2. 새 이미지 두 개를 받는다. 실패하면 백업도 하지 않고 멈춘다.
 3. **배포 직전 백업**. 실패하면 배포하지 않는다(첫 배포는 DB가 아직 없어 건너뛴다).
 4. worker 등 나머지를 교체한다. worker는 하나만 돌아야 해서 내렸다가 올리고, DB 마이그레이션(Flyway)은 여기서 먼저 실행된다.
-5. worker가 healthy가 될 때까지 기다린다(최대 3분).
+5. worker가 healthy가 될 때까지, 그다음 nginx가 healthy가 될 때까지 기다린다(각각 최대 3분). 스모크가 nginx를 보지 않아서, 설정 오류로 nginx가 못 떠도 배포가 성공으로 끝나던 것을 막는다(#61).
 6. api가 있으면 한 개씩 롤링으로 교체한다.
 7. 스모크로 확인한다(Prometheus가 새 worker를 수집하기까지 걸려서 5초 간격으로 최대 10번 재시도한다. 재시도 창 45초는 수집 주기 15초의 세 배이고, 스모크가 계속 실패하는 배포는 이 창을 다 쓴 뒤 롤백하므로 롤백까지 약 45초 이상 걸린다).
-8. 성공하면 오래된 이미지를 정리한다. 실패하면 이전 이미지로 같은 순서를 다시 실행해 롤백한다.
+8. 성공하면 오래된 이미지를 정리한다. 실패하면 서버 파일을 이전 버전의 커밋으로 되돌리고(되돌리지 못하면 지금 파일 그대로) 이전 이미지로 같은 순서를 다시 실행해 롤백한다.
+9. 러너가 사전 점검을 한 번 더 돌려 이웃 서비스와 서버 자원이 멀쩡한지 본다(성공이나 롤백일 때만).
 
 결과는 종료 코드로 알려주고 워크플로 로그에 뜻이 적힌다.
 
 | 코드 | 뜻 | 서버 상태 |
 |---|---|---|
 | 0 | 성공 | 새 버전 |
+| 4 | 자동 배포인데 배포할 변경이 없음(문서와 시험만 바뀜, 이미 배포된 버전). 실패가 아니다 | 서버 파일만 최신, 컨테이너는 그대로 |
+| 13 | 배포는 성공했지만 배포 뒤 점검이 실패 | 새 버전. 이웃 서비스와 자원을 지금 본다 |
 | 12 | 사전 점검이 막아서 배포를 시작하지 않음 | 바뀌지 않음 |
-| 10 | 배포 전 단계에서 멈춤(이미지 받기, 배포 직전 백업, compose 설정) | 바뀌지 않음 |
+| 10 | 배포 전 단계에서 멈춤(서버 파일 맞추기, 이미지 받기, 배포 직전 백업, compose 설정) | 바뀌지 않음(서버 파일도 원래 커밋) |
 | 11 | 다른 배포가 진행 중 | 영향 없음 |
-| 20 | 새 버전이 확인을 통과하지 못해 **이전 버전으로 되돌림** | 이전 버전 |
+| 20 | 새 버전이 확인을 통과하지 못해 **이전 버전으로 되돌림** | 이전 버전(이미지와 설정 파일) |
 | 30 | 롤백도 실패했거나 되돌릴 이전 버전이 없음(첫 배포 실패) | 조사용으로 그대로 둠, 수동 조치 필요 |
 | 126 | 서버가 명령을 거부(강제 명령 설정 확인) | 영향 없음 |
 | 255 | SSH 연결 실패(호스트 키 불일치 포함) | 영향 없음 |
 
 각 코드의 대응은 `docs/runbook.md`의 "배포 실패 대응"에 있다.
 
+### 자동 배포 (#61)
+main에 머지하면 사람이 누르지 않아도 배포된다. 2026-12-15에 정한 것: **모든 변경(앱, `ops/`, compose, DB 마이그레이션)을 승인 없이 자동으로** 배포하고, 서버 폴더는 배포 사용자 소유로 바꾼다. 혼자 운영하고 머지가 곧 배포 결정이라 승인 버튼은 같은 사람이 한 번 더 누르는 것뿐이어서다. 대신 실패하면 이미지와 설정을 함께 되돌리고 결과를 디스코드로 알린다.
+
+- **언제 도나**: main에 push된 커밋의 `ci` 워크플로가 **성공**으로 끝나면 deploy 워크플로가 돈다(`workflow_run`). 저장소 변수 `AUTO_DEPLOY`가 정확히 `true`여야 한다. PR의 CI, 실패한 CI, 포크에서 온 실행은 배포하지 않는다(`workflow_run`의 `branches`는 PR의 브랜치 이름도 맞추므로 push와 저장소를 따로 확인한다).
+- **무엇을 배포하나**: CI가 통과한 **그 커밋**을 빌드하고 서버 파일도 그 커밋으로 맞춘다. 그 사이 다른 PR이 머지돼도 섞이지 않는다.
+- **건너뛰는 경우**(종료 코드 4, 알림 없음): 지금 도는 버전과 비교해 바뀐 파일이 모두 `docs/`, `*.md`, `.github/`, `*/src/test/`, `*/src/testFixtures/`이면 컨테이너를 건드리지 않고 서버 파일만 맞춘다. 배포할 커밋이 도는 버전과 같거나 더 옛것이면(CI가 늦게 끝난 옛 커밋) 아무것도 바꾸지 않는다. 비교 기준은 서버 저장소가 아니라 **지금 도는 worker의 이미지 태그**다. 비교에 실패하거나 모르는 경로가 하나라도 있으면 배포한다. 문서만 바뀐 머지도 이미지는 빌드한다(약 2분, ghcr에 태그가 하나 는다). 빌드 전에 판단하려면 워크플로가 서버 상태를 알아야 해서 단순하게 두었다.
+- **사람이 누르는 배포는 항상 배포한다**(롤백 포함). `tag`에 옛 커밋을 넣으면 이미지와 함께 서버 파일도 그 커밋으로 돌아간다. 단, 자동 갱신이 생기기 전(이 기능이 들어간 커밋보다 앞)의 커밋은 서버 파일을 그대로 두고 이미지만 바꾼다. 파일까지 되돌리면 서버의 배포 스크립트가 이 기능이 없던 때로 돌아가서 다음 자동 배포가 막힌다.
+- **결과 알림**(`ops/notify-deploy.sh`, GitHub 비밀 `DEPLOY_DISCORD_WEBHOOK_URL`): 성공, 롤백(20), 수동 조치 필요(30), 배포 뒤 점검 실패(13), 사전 점검 거부(12), 접속 실패(255), 빌드 실패를 보낸다. 사람이 누른 배포도 알린다. 비밀이 없으면 보내지 않는다. CI 자체가 실패하면 배포 워크플로가 돌지 않으니 그 실패는 GitHub의 CI 알림으로 본다.
+- **서버 파일 맞추기**(`ops/sync-repo.sh`): GitHub에서 main을 받아 배포할 커밋이 main에 머지된 것인지 확인하고 `git checkout`한다. `.env`처럼 git이 모르는 파일은 건드리지 않는다. 서버에서 손으로 고친 추적 파일이 있으면 덮어쓰지 않고 멈춘다(10). 이미 아는 커밋이면 GitHub에 닿지 못해도 그 커밋으로 맞춘다(롤백용). 강제 명령의 `umask 077`을 물려받으면 새 파일이 600으로 생겨 다른 사용자로 도는 컨테이너(Prometheus, Grafana)가 설정을 못 읽으므로 `umask 022`로 바꿔서 쓴다.
+- **끄는 법**: 저장소 Settings → Secrets and variables → Actions → Variables에서 `AUTO_DEPLOY`를 `false`로 바꾸거나 지운다. 다음 머지부터 배포하지 않는다(이미 돌고 있는 배포는 끝까지 간다). 손으로 하는 배포와 롤백은 그대로 된다.
+- **한계**
+  - DB 마이그레이션은 되돌리지 않는다. 롤백은 이미지와 설정 파일만 되돌린다. 마이그레이션은 expand-contract로 옛 버전과 함께 돌 수 있게 쓰고(`MigrationCompatibilityTest`), 비호환이면 `docs/runbook.md`의 복구 절차로 백업을 복원한다.
+  - 새로 추가한 서비스는 롤백해도 남는다(옛 compose에 없는 서비스를 compose가 지우지 않는다). 이웃에 영향이 없으면 다음 배포까지 두고, 필요하면 `docker compose -p gyeongjung ps`로 보고 그 서비스만 멈춘다.
+  - 대기 중인 배포는 하나만 남는다(워크플로 `concurrency`). 머지가 빠르게 이어지면 중간 커밋의 배포는 취소되고 마지막 커밋이 배포된다. 마지막 커밋이 앞 변경을 모두 포함하므로 결과는 같다.
+  - 첫 자동 배포 전에 서버에 이 기능이 있어야 한다. 서버의 강제 명령은 서버에 있는 `ops/ssh-deploy.sh`를 부르므로, 이 기능을 머지한 직후에는 관리자가 한 번 손으로 서버 저장소를 갱신한다(아래 "자동 배포 처음 켜기").
+
+#### 자동 배포 처음 켜기 (한 번만)
+1. `AUTO_DEPLOY`를 켜지 않은 채로 #61 PR을 머지한다. 이 머지는 배포되지 않는다.
+2. 서버에서 폴더 소유자를 바꾸고 저장소를 갱신한다(관리 계정).
+   ```
+   cd /opt/gyeongjung
+   git status --short                       # 추적 파일에 손으로 고친 것이 없어야 한다(있으면 멈추고 본다)
+   sudo chown -R gyeongjung-deploy: /opt/gyeongjung
+   sudo -H -u gyeongjung-deploy git pull --ff-only
+   ls -l .env                               # 소유자 gyeongjung-deploy, 권한 -rw------- 그대로인지 본다
+   ```
+3. 손으로 한 번 배포해서(`tag` 비움) 새 흐름이 끝까지 도는지 본다.
+4. `AUTO_DEPLOY`를 `true`로 만들고, 다음 머지가 자동으로 배포되는지(문서만 바뀐 머지면 종료 코드 4) 본다.
+
 ### 설정 파일만 바뀐 배포 (#63)
-배포는 이미지만 받아 오고 서버 폴더(`/opt/gyeongjung`)의 `ops/` 파일은 그대로 쓴다(배포 스크립트에 git 명령이 없다). 설정 파일을 바꿨다면 관리 계정에서 서버의 저장소를 먼저 갱신한 뒤 배포한다.
+배포는 서버 폴더(`/opt/gyeongjung`)를 배포할 커밋으로 맞춘 뒤 그 파일을 쓴다(#61. 전에는 관리자가 먼저 `git pull`로 갱신해야 했다). 아래는 파일이 바뀐 서비스가 다시 만들어지게 하는 방법이다.
 
 - **왜 필요한가**: 파일 하나를 마운트한 컨테이너는 git이 파일을 바꿔치기해도 옛 내용을 보고(Prometheus는 SIGHUP 재로드도 소용없었다), Grafana 알림 규칙은 80초가 지나도 새 파일을 읽지 않는다. `docker compose up -d`는 서비스 설정이 바뀐 것만 다시 만들고 마운트한 파일의 내용은 보지 않는다(2026-12-02 서버에서 규칙 7개로 멈춘 사건, 이슈 #63의 "조사 결과").
 - **어떻게 하나**: `ops/config-hash.sh`가 서비스별로 마운트한 파일(이름과 내용)의 해시를 내고, `deploy.sh`가 이를 `CONFIG_HASH_<서비스>` 환경변수로 넘긴다. `docker-compose.yml`이 서비스 라벨 `gyeongjung.config-hash`로 달아서, 내용이 바뀐 서비스만 `up -d`에서 다시 만들어진다. 대상은 prometheus, grafana, nginx, backup, certbot-renew, blackbox다. 상태 파일을 따로 두지 않고 실행 중인 컨테이너의 라벨이 곧 기준이다. 해시가 마운트 목록을 모두 덮는지는 시험(`ConfigHashScriptTest`)이 compose에서 읽어 확인한다.
 - **확인한 동작**(로컬 진짜 compose, 맥의 Docker Desktop. 서버에서는 아직 안 함): 같은 해시로 다시 올리면 컨테이너가 그대로다. Grafana 규칙 파일만 바꾸면 Grafana만 다시 만들어지고 새 규칙 제목을 읽는다. `prometheus.yml`만 바꾸면 Prometheus만 다시 만들어지고 새 `scrape_interval`을 읽는다. 둘을 함께 바꾸면 compose가 Prometheus를 83ms 먼저 시작하지만 준비될 때까지 기다리지는 않는다. 새 규칙이 Prometheus의 값 없음을 보고 오탐하지 않는 이유는 값이 없을 때 알리는 규칙의 `for`가 모두 2분 이상이라 수집 주기(최대 1분)를 넘기 때문이다. 이 전제는 시험으로 강제하지 않으니 `for`가 짧은 규칙을 값 없음 알림으로 추가하지 않는다.
 - **nginx를 조심한다**: 설정을 잘못 고치면 다음 배포에서 nginx가 못 뜬다(전에는 배포가 설정을 읽지 않아 반영되지 않았다). 사전 점검(`preflight`)은 nginx 설정을 검사하지 않는다. 대신 CI의 `NginxConfigCheckIT`가 저장소의 설정을 진짜 nginx로 `nginx -t` 한다(아래 "설정 오류를 배포 전에 막는 방법"). 속도 제한이나 로그 같은 동작까지 보려면 서버에 가져가기 전에 로컬에서 `ops/nginx/test/verify.sh`를 돌린다(CI는 이것을 돌리지 않는다). nginx를 다시 만들 때 요청이 잠깐 끊긴다. 로컬에서 한 번씩 잰 값이고 서버 값이 아니다: nginx만 다시 만들 때 요청 420건 중 6건 실패, 가장 긴 연속 실패 약 0.34초. 다른 서비스와 한꺼번에 다시 만들 때(아래 첫 배포) 426건 중 23건, 약 1.33초.
 - **이 변경을 처음 배포할 때**는 서비스에 라벨이 처음 생기므로 prometheus, grafana, blackbox, nginx가 모두 한 번 다시 만들어진다(로컬에서 라벨 없는 옛 compose에서 새 compose로 바꿔 확인했다. backup과 certbot-renew는 같은 원리이나 직접 확인하지 않았다). Prometheus와 Grafana가 잠깐 멈추고 nginx가 위처럼 끊긴다.
-- **롤백은 이미지만 되돌린다.** 설정 파일은 서버에 있는 그대로이고 해시도 같아서 서비스를 다시 만들지 않는다. 설정을 되돌리는 절차는 `docs/runbook.md`의 "설정 변경이 장애를 냈을 때"에 있다.
+- **배포 중 롤백은 설정 파일도 되돌린다**(#61). 서버 파일을 이전 버전의 커밋으로 맞추고 해시를 다시 계산해서 올리므로 바뀐 설정을 마운트한 서비스가 다시 만들어진다(가짜 docker로 시험함. 서버에서 일부러 실패시켜 본 적은 없다). 배포가 성공한 뒤에 설정 문제를 찾았다면 `docs/runbook.md`의 "설정 변경이 장애를 냈을 때"를 따른다.
 - 서버에서 손으로 `docker compose up -d`를 쓰면 해시 환경변수가 없어 라벨이 빈 값이 되므로, 다음 배포에서 그 서비스들이 한 번 더 다시 만들어진다(같은 원리이고 직접 시험하지는 않았다). 설정 반영이 목적이면 손으로 하지 말고 배포한다.
 
 ### 설정 오류를 배포 전에 막는 방법 (#75)
@@ -214,7 +254,7 @@ nginx는 `tls-certs` 볼륨에 인증서가 없으면 뜨지 않는다. Let's En
 | CI에서 `nginx -t`(`NginxConfigCheckIT`) | 저장소의 nginx 설정과 환경변수 기본값 | **한다** | `./gradlew build`가 이미 Docker를 쓰는 시험을 돌려서 CI 단계가 늘지 않는다. PR에서 걸리므로 머지 전에 고친다 |
 | 사전 점검에서 `nginx -t` | 서버 `.env`와 인증서 볼륨까지 | 하지 않는다 | 사전 점검은 서버에 아무것도 만들지 않는 읽기 전용이고, 시험(`PreflightScriptTest`)이 docker의 `run`, `exec` 같은 명령을 부르면 실패하게 막는다. `nginx -t`는 컨테이너를 띄워야 한다 |
 | 사전 점검에서 `.env` 값을 정적으로 확인(예: `AOP_VERIFY`가 on, optional, off인지) | 서버 `.env`의 값 | 하지 않는다(가능하다) | 읽기 전용 규칙과 충돌하지 않지만 값 하나를 위한 점검이다. 그런 오류가 실제로 나면 넣는다 |
-| `deploy.sh`가 nginx를 바꾸기 직전에 새 설정으로 `nginx -t`를 일회용 컨테이너로 돌림 | 서버 `.env`와 인증서 볼륨까지 | 하지 않는다 | 가장 강하지만 `deploy.sh`와 그 시험을 바꾸고 서버에서 확인해야 한다(판단). 자동 배포를 정하는 #61에서 다시 본다 |
+| `deploy.sh`가 nginx를 바꾸기 직전에 새 설정으로 `nginx -t`를 일회용 컨테이너로 돌림 | 서버 `.env`와 인증서 볼륨까지 | 하지 않는다 | 가장 강하지만 일회용 컨테이너를 하나 더 띄운다. #61에서는 대신 교체 뒤 **nginx가 healthy가 될 때까지 기다리고 아니면 롤백**하게 했다(nginx는 설정 오류면 뜨지 않아 같은 오류를 잡는다). 잠깐 끊기는 것은 감수한다 |
 
 - **왜 `verify.sh`를 CI에 넣지 않았나**: 고정 IP 네트워크, 호스트 포트, 가짜 api 2개, 호스트 openssl이 필요한 무거운 시험이다. 지금 필요한 것은 "설정이 읽히는가"뿐이라 `NginxConfigCheckIT` 하나로 같은 이미지와 마운트에서 `nginx -t`만 돈다. 이미지, 환경변수 기본값, 마운트는 compose의 nginx 서비스에서 읽어서 운영과 어긋나지 않는다.
 - **확인한 것**: 저장소 설정을 일부러 망가뜨리면 시험이 실패한다(템플릿 지시어 오타 7건 중 6건, envsubst 필터에서 `AOP_` 제거 7건 모두). `AOP_VERIFY=off`이면 nginx가 CA 파일을 읽지 않아서 CA 파일이 없거나 깨져도 통과한다(의도한 동작이라 시험은 기본값 `on`으로 CA를 확인한다).
@@ -226,7 +266,7 @@ nginx는 `tls-certs` 볼륨에 인증서가 없으면 뜨지 않는다. Let's En
 | 배포 중 확인이 실패했다 | **자동**으로 이전 이미지로 돌아간다(종료 코드 20). 할 일은 원인 조사뿐이다 |
 | 배포는 성공했는데 나중에 문제를 발견했다 | deploy 워크플로를 `tag`에 **이전 커밋 해시**를 넣어 실행한다. 빌드를 건너뛰고 그 이미지로 같은 배포를 한다 |
 | 사전 점검이 막는데 롤백이 급하다 | 위와 같이 하고 `skip_preflight`를 켠다 |
-| GitHub를 쓸 수 없다 | 서버에서 관리 계정으로 **강제 명령 스크립트를 직접** 부른다: `sudo -H -u gyeongjung-deploy env SSH_ORIGINAL_COMMAND='deploy <이전 태그>' /opt/gyeongjung/ops/ssh-deploy.sh ghcr.io/<소유자>`. sshd가 하는 일(`SSH_ORIGINAL_COMMAND` 설정)을 흉내 내는 것이라 워크플로 배포와 **같은 락**을 잡고(다른 배포가 돌고 있으면 11로 거절), 같은 감사 로그(`deploy.log`)에 남고, 환경도 같게 걸러진다. Compose와 `.env`가 배포 사용자 몫이라 그 사용자로 실행한다. `deploy.sh`를 락 없이 직접 부르지 않는다 |
+| GitHub를 쓸 수 없다 | 서버에서 관리 계정으로 **강제 명령 스크립트를 직접** 부른다(서버가 이미 아는 커밋이면 GitHub 없이 설정 파일도 그 커밋으로 돌아간다): `sudo -H -u gyeongjung-deploy env SSH_ORIGINAL_COMMAND='deploy <이전 태그>' /opt/gyeongjung/ops/ssh-deploy.sh ghcr.io/<소유자>`. sshd가 하는 일(`SSH_ORIGINAL_COMMAND` 설정)을 흉내 내는 것이라 워크플로 배포와 **같은 락**을 잡고(다른 배포가 돌고 있으면 11로 거절), 같은 감사 로그(`deploy.log`)에 남고, 환경도 같게 걸러진다. Compose와 `.env`가 배포 사용자 몫이라 그 사용자로 실행한다. `deploy.sh`를 락 없이 직접 부르지 않는다 |
 | DB 스키마가 이전 버전과 호환되지 않는다 | 이미지만 되돌려서는 안 된다. `docs/runbook.md`의 복구 절차로 배포 직전 백업을 복원하고 이전 이미지로 시작한다 |
 
 이전 태그는 서버의 `docker image ls --filter label=project=gyeongjung`에 남아 있는 것(현재와 직전)이거나 GitHub의 이전 deploy 실행 기록에서 찾는다.
@@ -251,7 +291,7 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 - **서버 메모리의 80% 이내다.** 80% 기준선은 19,180MiB이고 한도 합은 그 약 45%다. 남은 여유는 10,508MiB이다.
 - **필요할 때만 도는 서비스**는 합계에 넣지 않는다: `certbot`(첫 발급, 256MiB), 복구 리허설의 `drill-mysql`(1,024MiB, 실제로 약 640MiB 사용)과 `flyway`(256MiB). 리허설 중에는 합계가 최대 9,952MiB(41.5%)가 되어도 80% 안이다. `flyway`는 한도가 없던 것을 이번에 256MiB로 두었다(로컬에서 128MiB 한도로도 마이그레이션 1건이 성공했고 그 2배로 잡음, 마이그레이션이 많아지면 다시 잰다).
 - **우리 예산은 6GiB(6,144MiB)** 다(설계 3.43). 지금 4,064MiB라서 api(계획 2)에 쓸 수 있는 한도는 최대 2,080MiB이고, api를 붙일 때 이 표를 다시 계산한다(80% 기준으로는 10,508MiB까지).
-- **스왑은 없다**(`Swap 0`). 한도 합이 서버의 36%라서 필요하지 않다. `free`의 `free`가 작아 보이는 것(447MiB)은 디스크 캐시가 쓰는 것이고 실제 여유는 `available` 20,654MiB다.
+- **스왑은 2GiB 있다**(2026-12-15 확인, `vm.swappiness=10`). 2026-12-09에는 없었고 그 사이 서버에 만들어져 있었다(누가 언제 만들었는지는 확인하지 못했다). 한도 합이 서버의 36%라서 평소에는 쓰이지 않는다(확인 때 44KiB 사용). 우리 컨테이너는 `memswap_limit`을 정하지 않아 각자 메모리 한도만큼 스왑을 더 쓸 수 있다(Docker 기본값, 로컬에서 확인). 한도에 닿으면 바로 죽는 대신 느려질 수 있으니 막을지는 따로 정한다. `free`의 `free`가 작아 보이는 것(447MiB)은 디스크 캐시가 쓰는 것이고 실제 여유는 `available` 20,654MiB다.
 - 사용량은 한 시점 값이다. 한도를 정하는 근거(최고 사용량)는 설계 3.43이다.
 
 ### 디스크
@@ -361,6 +401,7 @@ Grafana(시작할 때 `$__env{DISCORD_WEBHOOK_URL}`), backup, certbot-renew가 �
 ### 그 밖의 시크릿
 - **클라이언트 인증서 개인 키(AOP)**: `docs/runbook.md`의 "클라이언트 인증서(Authenticated Origin Pulls)를 켜고 관리한다"의 "교체". 서버에는 개인 키가 없다.
 - **배포 SSH 키와 GitHub 비밀(`DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`)**: 위 "키 교체와 해지".
+- **배포 결과 알림 웹훅(GitHub 비밀 `DEPLOY_DISCORD_WEBHOOK_URL`)**: 디스코드에서 새 웹훅을 만들고, GitHub 비밀을 새 주소로 바꾸고, 손으로 배포해 알림이 오는지 본 뒤 옛 웹훅을 지운다. 유출이 의심되면 디스코드에서 먼저 지운다(그동안 배포 알림만 오지 않고 배포는 된다).
 - **서울/KRIC API 키**: 수집기(#7)가 연결되기 전이라 서버에 없다. 연결할 때 `.env`와 `.env.example`에 추가하고 이 절에 교체 순서를 더한다(`OpsDocsTest`가 `.env.example`의 시크릿 이름이 이 절에 없으면 실패한다).
 - **계정**(GitHub, Cloudflare, 오라클, Discord, 도메인 업체): 비밀번호와 2단계 인증은 각 업체 화면에서 바꾼다.
 
@@ -416,7 +457,7 @@ Grafana(시작할 때 `$__env{DISCORD_WEBHOOK_URL}`), backup, certbot-renew가 �
 **첫 워크플로 실행은 실제 배포다.** 2026-11-29의 첫 실행은 막히지 않고 끝까지 진행됐다. ghcr 패키지를 서버가 로그인 없이 받을 수 있었기 때문이다(공개 여부는 GitHub의 Packages 화면에서 확인한다). 패키지가 비공개이면 서버의 `preflight`가 이미지 태그 확인에서 종료 코드 12로 막으므로, 그때는 두 패키지를 공개로 바꾼 뒤 같은 커밋 해시를 `tag`에 넣고 다시 실행한다(빌드는 건너뛰고 배포만 한다). 어느 쪽이든 서버 준비(사용자, Compose, `.env`, 배포 키)가 끝난 뒤에만 워크플로를 누른다.
 1. `preflight`의 모든 항목이 OK다.
 2. 배포 5분 안에 worker `/actuator/health`가 UP이고 Prometheus 타깃이 up이다.
-3. 엄격한 스모크가 통과한다. 자동 배포의 스모크는 기본 항목만 보므로 서버에서 한 번 직접 돌린다: `EXPECTED_ALERT_RULES=11 EXPECTED_PROFILE=prod ./ops/smoke.sh`. 설정 파일만 바뀐 배포도 그 서비스가 다시 만들어진다(위 "설정 파일만 바뀐 배포", #63). 이 스모크가 "알림 규칙이 N개다"로 실패하면 서버의 `ops/`가 최신인지(관리 계정에서 저장소를 갱신했는지) 먼저 본다.
+3. 엄격한 스모크가 통과한다. 자동 배포의 스모크는 기본 항목만 보므로 서버에서 한 번 직접 돌린다: `EXPECTED_ALERT_RULES=11 EXPECTED_PROFILE=prod ./ops/smoke.sh`. 설정 파일만 바뀐 배포도 그 서비스가 다시 만들어진다(위 "설정 파일만 바뀐 배포", #63). 이 스모크가 "알림 규칙이 N개다"로 실패하면 서버 저장소가 배포한 커밋인지(`sudo -H -u gyeongjung-deploy git -C /opt/gyeongjung rev-parse HEAD`) 먼저 본다.
 4. `backup` 서비스가 첫 백업을 만들었고 `restore-drill.sh`로 복원이 통과한다. **첫 배포 직후의 백업은 worker가 DB 스키마를 만들기 전에 떠서 테이블이 없을 수 있다.** 2026-11-29 첫 배포에서는 483바이트짜리 빈 덤프가 만들어졌고 리허설이 "백업에 테이블이 없다"로 거부했다. 지금은 그런 백업을 건너뛰므로(위 "서버 밖 백업") 백업 파일이 아직 없으면 다음 정기 백업(6시간 안)이나 `docker compose -p gyeongjung exec -T backup /ops/backup/backup.sh`로 만든 뒤 리허설한다(새 환경은 이 백업을 만들기 전에 5분 뒤 "백업 지표가 없습니다" 알림이 울리는 것이 정상이다). 리허설의 일회용 MySQL은 메모리를 약 640MB 쓴다(`drill-mysql`의 한도가 모자라면 서버에서 뜨지 않는다).
 5. `OFFSITE_URL`을 채우면 백업이 서버 밖에 복사되고, 버킷의 30일 삭제 규칙과 비공개 설정이 맞다.
 6. **일부러 실패시켜 확인한다**: 스모크가 실패하면 이전 이미지로 롤백된다, 배포 직전 백업이 실패하면 배포가 시작되지 않는다.
@@ -428,5 +469,5 @@ Grafana(시작할 때 `$__env{DISCORD_WEBHOOK_URL}`), backup, certbot-renew가 �
 
 ## 하지 않는 것
 - 서버에서 이미지 빌드, 서버 재부팅, Docker 데몬 재시작, 서버 전체 정리 명령, 호스트 전체 하드닝(SSH 설정, 방화벽 변경). 같은 서버의 다른 서비스를 멈추거나 바꿀 수 있어서다.
-- 자동 배포(#61 이전). 배포 사용자에게 sudo나 셸 권한을 주는 것.
+- 배포 사용자에게 sudo나 셸 권한을 주는 것. 배포 승인 버튼(혼자 운영해서 머지가 곧 승인이다, #61).
 - 로컬 `.env`나 비밀을 저장소와 이슈에 올리는 것.

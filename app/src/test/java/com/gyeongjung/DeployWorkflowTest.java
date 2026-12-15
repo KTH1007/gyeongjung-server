@@ -21,13 +21,18 @@ class DeployWorkflowTest {
     private static final Pattern SECRET = Pattern.compile("secrets\\.([A-Za-z_]+)");
 
     @Test
-    void 수동_실행만_하고_입력은_태그와_점검_건너뛰기_둘이다() throws IOException {
+    void 수동_실행과_main_CI가_끝났을_때만_돌고_수동_입력은_태그와_점검_건너뛰기_둘이다() throws IOException {
         // given
         Map<Object, Object> on = trigger();
         Map<Object, Object> inputs = map(map(on.get("workflow_dispatch")).get("inputs"));
+        Map<Object, Object> afterCi = map(on.get("workflow_run"));
 
-        // then: 자동 실행(push, pull_request, schedule)이 없어야 한다. 자동 배포는 #39에서 정한다
-        assertThat(on).containsOnlyKeys("workflow_dispatch");
+        // then: push나 pull_request로 직접 돌지 않는다. 자동 배포는 CI가 끝난 뒤에만 한다(#61)
+        assertThat(on).containsOnlyKeys("workflow_dispatch", "workflow_run");
+        assertThat(afterCi)
+                .containsEntry("workflows", List.of("ci"))
+                .containsEntry("types", List.of("completed"))
+                .containsEntry("branches", List.of("main"));
         assertThat(inputs).containsOnlyKeys("tag", "skip_preflight");
         assertThat(map(inputs.get("tag")))
                 .containsEntry("type", "string")
@@ -122,11 +127,89 @@ class DeployWorkflowTest {
                         "DEPLOY_KNOWN_HOSTS",
                         "DEPLOY_SSH_KEY",
                         "DEPLOY_USER",
+                        "DEPLOY_DISCORD_WEBHOOK_URL",
                         "GITHUB_TOKEN");
         assertThat(workflow()).doesNotContainKey("env");
         assertThat(job("deploy")).doesNotContainKey("env");
         assertThat(steps("build").stream().map(step -> String.valueOf(step.get("env"))))
                 .noneMatch(env -> env.contains("secrets.DEPLOY_"));
+        assertThat(steps("deploy").stream().map(step -> String.valueOf(step.get("env"))))
+                .noneMatch(env -> env.contains("DISCORD"));
+    }
+
+    @Test
+    void 자동_배포는_스위치가_켜져_있고_main에_push된_커밋의_CI가_성공했을_때만_빌드한다() throws IOException {
+        // given
+        String condition = String.valueOf(job("build").get("if")).replaceAll("\\s+", " ");
+
+        // then: workflow_run의 branches는 PR의 브랜치 이름도 맞추므로, 포크에서 main이라는 브랜치로 연 PR은 push가 아니라서 걸러야 한다
+        assertThat(condition)
+                .contains(
+                        "github.event_name == 'workflow_run'",
+                        "vars.AUTO_DEPLOY == 'true'",
+                        "github.event.workflow_run.conclusion == 'success'",
+                        "github.event.workflow_run.event == 'push'",
+                        "github.event.workflow_run.head_repository.full_name == github.repository",
+                        "github.event_name == 'workflow_dispatch' && inputs.tag == ''");
+    }
+
+    @Test
+    void 자동_배포는_CI가_통과한_그_커밋을_빌드한다() throws IOException {
+        // given: 기본 체크아웃은 그 사이 머지된 최신 main을 받아서, CI를 거치지 않은 코드가 이미지에 들어갈 수 있다
+        Map<Object, Object> checkout =
+                steps("build").stream()
+                        .filter(step ->
+                                String.valueOf(step.get("uses")).startsWith("actions/checkout"))
+                        .findFirst()
+                        .orElseThrow();
+        String commit = "${{ github.event.workflow_run.head_sha || github.sha }}";
+
+        // then
+        assertThat(map(checkout.get("with"))).containsEntry("ref", commit);
+        assertThat(steps("build").stream().map(step -> String.valueOf(step.get("env"))))
+                .anyMatch(env -> env.contains("SHA=" + commit));
+    }
+
+    @Test
+    void 빌드를_건너뛴_배포는_수동_롤백일_때만_돈다() throws IOException {
+        // then: 자동 배포가 꺼져서 빌드를 건너뛰었는데 배포가 돌면 빈 태그로 실패하고 머지마다 실패 알림이 간다
+        assertThat(String.valueOf(job("deploy").get("if")).replaceAll("\\s+", " "))
+                .contains(
+                        "needs.build.result == 'skipped' && github.event_name == 'workflow_dispatch'");
+    }
+
+    @Test
+    void 자동_실행이면_서버에_자동_배포로_요청하고_종료_코드를_결과_알림에_넘긴다() throws IOException {
+        // given
+        Map<Object, Object> step =
+                steps("deploy").stream()
+                        .filter(s -> String.valueOf(s.get("run")).contains("ops/remote-deploy.sh"))
+                        .findFirst()
+                        .orElseThrow();
+
+        // then: 4(배포할 변경이 없음)는 실패가 아니다
+        assertThat(map(step.get("env")))
+                .containsEntry(
+                        "DEPLOY_AUTO", "${{ github.event_name == 'workflow_run' && '1' || '' }}");
+        assertThat(String.valueOf(step.get("run"))).contains("GITHUB_OUTPUT", "-eq 4");
+        assertThat(map(job("deploy").get("outputs"))).containsKeys("code", "tag");
+    }
+
+    @Test
+    void 결과_알림은_배포를_시도한_실행에서만_스크립트로_보낸다() throws IOException {
+        // given
+        Map<Object, Object> notify = job("notify");
+        String run =
+                steps("notify").stream()
+                        .map(step -> String.valueOf(step.get("run")))
+                        .reduce("", String::concat);
+
+        // then
+        assertThat(notify.get("needs")).isEqualTo(List.of("build", "deploy"));
+        assertThat(String.valueOf(notify.get("if")))
+                .contains("!cancelled()", "needs.build.result != 'skipped'");
+        assertThat(run).contains("ops/notify-deploy.sh");
+        assertThat(notify.get("timeout-minutes")).isInstanceOf(Integer.class);
     }
 
     @Test
@@ -134,13 +217,10 @@ class DeployWorkflowTest {
         // then
         assertThat(String.valueOf(job("build").get("if"))).contains("inputs.tag == ''");
         assertThat(String.valueOf(job("deploy").get("if")))
-                .contains(
-                        "!cancelled()",
-                        "needs.build.result == 'success'",
-                        "needs.build.result == 'skipped'");
+                .contains("!cancelled()", "needs.build.result == 'success'");
         assertThat(String.join("\n", runScripts())).contains("^[0-9a-f]{7,40}$");
         assertThat(steps("build").stream().map(step -> String.valueOf(step.get("env"))))
-                .anyMatch(env -> env.contains("${{ github.sha }}"));
+                .anyMatch(env -> env.contains("github.sha }}"));
         assertThat(text()).doesNotContain("latest");
     }
 
@@ -154,7 +234,7 @@ class DeployWorkflowTest {
         assertThat(map(workflow().get("concurrency")))
                 .containsEntry("group", "deploy")
                 .containsEntry("cancel-in-progress", false);
-        for (String name : List.of("build", "deploy")) {
+        for (String name : List.of("build", "deploy", "notify")) {
             assertThat(job(name).get("timeout-minutes")).isInstanceOf(Integer.class);
         }
     }
