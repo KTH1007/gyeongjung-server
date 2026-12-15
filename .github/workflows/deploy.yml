@@ -1,7 +1,11 @@
 name: deploy
 
-# 수동 실행만 한다. 자동 배포는 #61에서 정한다.
+# 사람이 누르는 배포(롤백 포함)와, main의 CI가 성공한 뒤의 자동 배포(#61). 자동 배포는 저장소 변수 AUTO_DEPLOY가 true일 때만 한다.
 on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
@@ -26,7 +30,14 @@ concurrency:
 jobs:
   build:
     # main의 커밋만 배포한다. 태그를 입력하면(롤백) 이미 올라간 이미지를 쓰므로 빌드하지 않는다.
-    if: ${{ github.ref == 'refs/heads/main' && inputs.tag == '' }}
+    # workflow_run의 branches는 PR의 브랜치 이름도 맞춰서, 포크에서 main이라는 브랜치로 연 PR도 걸린다. push만 받는다.
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (
+        (github.event_name == 'workflow_dispatch' && inputs.tag == '') ||
+        (github.event_name == 'workflow_run' && vars.AUTO_DEPLOY == 'true' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_repository.full_name == github.repository)) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     permissions:
@@ -35,14 +46,16 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
+      # 자동 배포는 CI가 통과한 그 커밋을 빌드한다. 기본값(github.sha)은 그 사이 머지된 최신 main일 수 있다.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: 태그와 레지스트리 정하기
         id: meta
         env:
           OWNER: ${{ github.repository_owner }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         # ghcr는 소문자 이름만 받는다(KTH1007 -> kth1007).
         run: |
           echo "tag=${SHA}" >> "$GITHUB_OUTPUT"
@@ -60,10 +73,15 @@ jobs:
 
   deploy:
     needs: build
-    # 롤백(태그 입력)이면 build가 건너뛰어져도 배포한다. build가 실패하면 배포하지 않는다.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    # 롤백(태그 입력)이면 build가 건너뛰어져도 배포한다. build가 실패하거나 자동 배포 조건이 아니어서 건너뛰었으면 배포하지 않는다.
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.build.result == 'success' ||
+        (needs.build.result == 'skipped' && github.event_name == 'workflow_dispatch')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      code: ${{ steps.deploy.outputs.code }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -81,17 +99,42 @@ jobs:
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
       - name: 서버에 배포
+        id: deploy
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           SERVER_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           SERVER_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_SKIP_PREFLIGHT: ${{ inputs.skip_preflight && '1' || '' }}
+          DEPLOY_AUTO: ${{ github.event_name == 'workflow_run' && '1' || '' }}
           TAG: ${{ steps.tag.outputs.tag }}
+        # 종료 코드는 결과 알림이 쓴다. 4(배포할 변경이 없음)는 실패가 아니다.
         run: |
           umask 077
           dir=$(mktemp -d)
           trap 'rm -rf "$dir"' EXIT
           printf '%s\n' "$SERVER_KEY" > "$dir/key"
           printf '%s\n' "$SERVER_KNOWN_HOSTS" > "$dir/known_hosts"
-          DEPLOY_SSH_KEY_FILE="$dir/key" DEPLOY_KNOWN_HOSTS_FILE="$dir/known_hosts" ops/remote-deploy.sh "$TAG"
+          code=0
+          DEPLOY_SSH_KEY_FILE="$dir/key" DEPLOY_KNOWN_HOSTS_FILE="$dir/known_hosts" ops/remote-deploy.sh "$TAG" || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -eq 4 ]; then exit 0; fi
+          exit "$code"
+
+  # 자동 배포는 사람이 지켜보지 않으므로 결과를 디스코드로 알린다. 배포를 시도하지 않은 실행(자동 배포 꺼짐, CI 실패)은 알리지 않는다.
+  notify:
+    needs: [build, deploy]
+    if: ${{ !cancelled() && (needs.build.result != 'skipped' || needs.deploy.result != 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 배포 결과 알리기
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DEPLOY_DISCORD_WEBHOOK_URL }}
+          DEPLOY_CODE: ${{ needs.deploy.outputs.code }}
+          TAG: ${{ needs.deploy.outputs.tag || needs.build.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: ops/notify-deploy.sh

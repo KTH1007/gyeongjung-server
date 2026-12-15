@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 // sshd의 강제 명령(command="...") 진입점과 배포 락의 약속을 지킨다. 진짜 래퍼와 락 도우미를 임시 폴더에 복사하고
-// deploy.sh와 preflight.sh만 가짜로 바꿔 끼운다. 락은 진짜 파일 락이라 동시 실행을 실제로 만들어 확인한다.
+// release.sh와 preflight.sh만 가짜로 바꿔 끼운다. 락은 진짜 파일 락이라 동시 실행을 실제로 만들어 확인한다.
 class SshDeployScriptTest {
 
     private static final String REGISTRY = "ghcr.io/example";
@@ -39,6 +39,10 @@ class SshDeployScriptTest {
                     "deploy 1234567\nid",
                     "preflight 1234567 extra",
                     "preflight zzz",
+                    "auto",
+                    "auto latest",
+                    "auto 1234567;id",
+                    "autodeploy 1234567",
                     "bash -c id",
                     "sudo deploy 1234567",
                     "deploy 1234567 && id",
@@ -50,11 +54,11 @@ class SshDeployScriptTest {
 
     // 가짜 스크립트는 자기 위치(ops/)의 형제 폴더 state/를 쓴다. 래퍼가 환경변수를 지우므로 환경변수로 받을 수 없다.
     // state/hold 파일이 있는 동안 끝나지 않고, state/exit 파일이 있으면 그 종료 코드로 끝난다.
-    private static final String FAKE_DEPLOY =
+    private static final String FAKE_RELEASE =
             """
             #!/bin/bash
             state="$(cd "$(dirname "$0")/../state" && pwd)"
-            echo "deploy [$*] registry=${IMAGE_REGISTRY:-}" >> "$state/calls.log"
+            echo "release [$*] registry=${IMAGE_REGISTRY:-}" >> "$state/calls.log"
             env | sort > "$state/deploy-env.txt"
             while [ -e "$state/hold" ]; do sleep 0.1; done
             echo "deploy finished"
@@ -72,7 +76,7 @@ class SshDeployScriptTest {
             """;
 
     @Test
-    void deploy_명령은_태그만_넘겨_deploy_sh를_부르고_종료_코드를_그대로_돌려준다(@TempDir Path temp)
+    void deploy_명령은_태그만_넘겨_release_sh를_부르고_종료_코드를_그대로_돌려준다(@TempDir Path temp)
             throws IOException, InterruptedException {
         // given
         Files.createDirectories(temp.resolve("state"));
@@ -84,10 +88,38 @@ class SshDeployScriptTest {
         // then
         assertThat(result.exitCode()).isEqualTo(20);
         assertThat(result.output()).as("배포의 출력이 호출자에게 전달돼야 한다").contains("deploy finished");
-        assertThat(calls(temp)).containsExactly("deploy [2222222] registry=" + REGISTRY);
+        assertThat(calls(temp)).containsExactly("release [deploy 2222222] registry=" + REGISTRY);
         assertThat(stateFiles(temp))
                 .as("출력을 받던 임시 파일은 어디에도 남으면 안 된다")
                 .containsExactlyInAnyOrder("deploy.lock", "deploy.log");
+    }
+
+    @Test
+    void auto_명령은_자동_배포로_부르고_배포와_같은_락과_기록을_쓴다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        Files.createDirectories(temp.resolve("state"));
+        Files.writeString(temp.resolve("state/exit"), "4");
+
+        // when
+        Result result = run(temp, "auto 2222222");
+        hold(temp);
+        Process held = start(temp, "deploy 1111111");
+        awaitCalls(temp, 2);
+        Result locked = run(temp, "auto 3333333");
+        release(temp);
+        finish(held);
+
+        // then
+        assertThat(result.exitCode()).isEqualTo(4);
+        assertThat(locked.exitCode()).isEqualTo(11);
+        assertThat(calls(temp))
+                .containsExactly(
+                        "release [auto 2222222] registry=" + REGISTRY,
+                        "release [deploy 1111111] registry=" + REGISTRY);
+        assertThat(auditLog(temp))
+                .anyMatch(line -> line.endsWith("요청 auto 2222222"))
+                .anyMatch(line -> line.endsWith("종료 auto 2222222 코드 4"));
     }
 
     @Test
@@ -186,7 +218,7 @@ class SshDeployScriptTest {
         assertThat(second.exitCode()).isEqualTo(11);
         assertThat(second.output()).contains("다른 배포가 진행 중");
         assertThat(firstResult.exitCode()).isZero();
-        assertThat(calls(temp)).containsExactly("deploy [1111111] registry=" + REGISTRY);
+        assertThat(calls(temp)).containsExactly("release [deploy 1111111] registry=" + REGISTRY);
     }
 
     @Test
@@ -229,7 +261,7 @@ class SshDeployScriptTest {
         assertThat(after.exitCode()).isZero();
         assertThat(Files.readAllLines(temp.resolve("state/finished.log")))
                 .as("첫 배포가 끝까지 갔다(done은 뒤의 배포도 만든다)")
-                .contains("1111111");
+                .contains("deploy 1111111");
     }
 
     @Test
@@ -361,7 +393,7 @@ class SshDeployScriptTest {
                 RepositoryFiles.root().resolve("ops/ssh-deploy.sh"), ops.resolve("ssh-deploy.sh"));
         copyIfMissing(
                 RepositoryFiles.root().resolve("ops/lock-run.py"), ops.resolve("lock-run.py"));
-        writeIfMissing(ops.resolve("deploy.sh"), FAKE_DEPLOY);
+        writeIfMissing(ops.resolve("release.sh"), FAKE_RELEASE);
         writeIfMissing(ops.resolve("preflight.sh"), FAKE_PREFLIGHT);
         if (!Files.exists(state.resolve("calls.log"))) {
             Files.createFile(state.resolve("calls.log"));

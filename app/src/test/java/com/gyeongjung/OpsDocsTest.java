@@ -80,19 +80,19 @@ class OpsDocsTest {
 
     // "## 제목"으로 시작하는 절부터 다음 "## "까지를 돌려준다. 절이 없으면 실패한다.
     @Test
-    void 설정_롤백_절은_되돌리고_서버를_갱신하고_배포한_뒤_다시_만들어졌는지_보는_순서를_말한다() throws IOException {
+    void 설정_롤백_절은_되돌리고_배포한_뒤_다시_만들어졌는지_보는_순서를_말한다() throws IOException {
         // when
         String section = section("docs/runbook.md", "## 설정 변경이 장애를 냈을 때");
 
         // then
         int revert = section.indexOf("git revert");
-        int pull = section.indexOf("git pull");
         int deploy = section.indexOf("deploy 워크플로");
         int check = section.indexOf("다시 만들어졌는지");
         assertThat(revert).as("되돌리기").isGreaterThanOrEqualTo(0);
-        assertThat(pull).as("서버 저장소 갱신은 되돌린 뒤").isGreaterThan(revert);
-        assertThat(deploy).as("배포는 서버 갱신 뒤").isGreaterThan(pull);
+        assertThat(deploy).as("배포는 되돌린 뒤").isGreaterThan(revert);
         assertThat(check).as("확인은 배포 뒤").isGreaterThan(deploy);
+        // 배포가 서버 파일을 tag의 커밋으로 맞추므로(#61) 지금 도는 커밋으로 배포하면 잘못된 설정이 그대로 남는다.
+        assertThat(section).contains("`tag`에 지금 도는 커밋을 넣지 않는다");
     }
 
     @Test

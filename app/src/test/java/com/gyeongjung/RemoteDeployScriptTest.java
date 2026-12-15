@@ -25,23 +25,62 @@ class RemoteDeployScriptTest {
             #!/bin/bash
             echo "ssh $*" >> "$FAKE_STATE/calls.log"
             case "${!#}" in
+              preflight) echo "가짜 배포 후 점검"; exit "${FAKE_AFTER_EXIT:-0}" ;;
               preflight*) echo "가짜 점검"; exit "${FAKE_PREFLIGHT_EXIT:-0}" ;;
-              deploy*) echo "가짜 배포"; exit "${FAKE_DEPLOY_EXIT:-0}" ;;
+              deploy* | auto*) echo "가짜 배포"; exit "${FAKE_DEPLOY_EXIT:-0}" ;;
             esac
             exit 99
             """;
 
     @Test
-    void 점검을_먼저_하고_배포를_하며_원격_명령은_정해진_두_가지뿐이다(@TempDir Path temp)
-            throws IOException, InterruptedException {
+    void 점검을_먼저_하고_배포한_뒤_서버를_다시_점검한다(@TempDir Path temp) throws IOException, InterruptedException {
         // when
         Result result = run(temp, Map.of(), TAG);
 
         // then
         assertThat(result.exitCode()).as(result.output()).isZero();
-        assertThat(result.calls()).hasSize(2);
+        assertThat(result.calls()).hasSize(3);
         assertThat(result.calls().get(0)).endsWith(" preflight " + TAG);
         assertThat(result.calls().get(1)).endsWith(" deploy " + TAG);
+        assertThat(result.calls().get(2)).endsWith(" preflight");
+    }
+
+    @Test
+    void DEPLOY_AUTO가_정확히_1이면_자동_배포로_요청하고_바뀐_것이_없으면_4로_끝난다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // when
+        Result auto = run(temp.resolve("auto"), Map.of("DEPLOY_AUTO", "1"), TAG);
+        Result manual = run(temp.resolve("manual"), Map.of("DEPLOY_AUTO", "true"), TAG);
+        Result nothing =
+                run(
+                        temp.resolve("nothing"),
+                        Map.of("DEPLOY_AUTO", "1", "FAKE_DEPLOY_EXIT", "4"),
+                        TAG);
+
+        // then
+        assertThat(auto.calls().get(1)).endsWith(" auto " + TAG);
+        assertThat(manual.calls().get(1)).endsWith(" deploy " + TAG);
+        assertThat(nothing.exitCode()).isEqualTo(4);
+        assertThat(nothing.output()).contains("배포할 변경이 없다");
+        assertThat(nothing.calls()).as("서버를 바꾸지 않았으면 다시 점검하지 않는다").hasSize(2);
+    }
+
+    @Test
+    void 배포_뒤_점검이_실패하면_13으로_알리고_배포가_실패했으면_배포의_종료_코드를_지킨다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // when: 배포 뒤 이웃 서비스가 죽은 상황
+        Result broken = run(temp.resolve("ok"), Map.of("FAKE_AFTER_EXIT", "1"), TAG);
+        Result rolledBack =
+                run(
+                        temp.resolve("back"),
+                        Map.of("FAKE_AFTER_EXIT", "1", "FAKE_DEPLOY_EXIT", "20"),
+                        TAG);
+
+        // then
+        assertThat(broken.exitCode()).isEqualTo(13);
+        assertThat(broken.output()).contains("배포 뒤 점검");
+        assertThat(rolledBack.exitCode()).isEqualTo(20);
+        assertThat(rolledBack.output()).contains("배포 뒤 점검");
     }
 
     @Test
@@ -172,13 +211,13 @@ class RemoteDeployScriptTest {
         for (String value : notSkipping) {
             Result result =
                     run(temp.resolve("v" + value), Map.of("DEPLOY_SKIP_PREFLIGHT", value), TAG);
-            if (result.calls().size() != 2) {
+            if (!result.calls().get(0).endsWith(" preflight " + TAG)) {
                 skippedByMistake.add("[" + value + "]");
             }
         }
 
         // then
-        assertThat(skipped.calls()).hasSize(1);
+        assertThat(skipped.calls()).as("배포 뒤 점검도 건너뛴다").hasSize(1);
         assertThat(skipped.calls().get(0)).endsWith(" deploy " + TAG);
         assertThat(skippedByMistake).as("1이 아닌데 점검을 건너뛴 값").isEmpty();
     }
