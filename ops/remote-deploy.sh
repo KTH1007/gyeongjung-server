@@ -86,12 +86,13 @@ case $code in
     30) echo "되돌림까지 실패했거나 되돌릴 이전 버전이 없다. 수동 조치가 필요하다 (docs/runbook.md)" >&2 ;;
     126) echo "서버가 이 명령을 받아들이지 않는다(허용되지 않은 명령). authorized_keys의 강제 명령 설정을 확인한다" >&2 ;;
     12) echo "사전 점검에서 막혀서 배포하지 않았다 (서버는 바뀌지 않았다)" >&2 ;;
+    13) echo "배포는 됐지만 이웃 컨테이너가 배포 전과 다르다. 서버의 ~/.gyeongjung/neighbors-*.txt를 본다 (docs/runbook.md)" >&2 ;;
     255) echo "SSH 연결에 실패했거나 도중에 끊겼다. 배포는 서버에서 끝까지 갔을 수 있으니 서버의 deploy.log와 도는 이미지 태그를 확인한다" >&2 ;;
     *) echo "배포가 종료 코드 ${code}로 끝났다" >&2 ;;
 esac
 
 # 컨테이너를 바꿨다면(성공이나 롤백) 같은 서버의 다른 서비스와 자원이 멀쩡한지 다시 본다.
-if { [ "$code" -eq 0 ] || [ "$code" -eq 20 ]; } && [ "${DEPLOY_SKIP_PREFLIGHT:-}" != 1 ]; then
+if { [ "$code" -eq 0 ] || [ "$code" -eq 13 ] || [ "$code" -eq 20 ]; } && [ "${DEPLOY_SKIP_PREFLIGHT:-}" != 1 ]; then
     echo "배포 뒤 점검"
     if ! remote "preflight"; then
         echo "배포 뒤 점검이 실패했다. 이웃 서비스와 서버 자원을 지금 확인한다" >&2

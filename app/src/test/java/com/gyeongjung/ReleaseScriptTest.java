@@ -25,6 +25,8 @@ class ReleaseScriptTest {
             #!/bin/bash
             # version: %s
             echo "deploy $1 script=%s config=$(cat config.txt) previous=${PREVIOUS_COMMIT:-}" >> "$FAKE_STATE/calls.log"
+            if [ -f "$FAKE_STATE/containers_after" ]; then cp "$FAKE_STATE/containers_after" "$FAKE_STATE/containers"; fi
+            rm -f "$FAKE_STATE/ps_fail_before"
             exit "$(cat "$FAKE_STATE/exit" 2> /dev/null || echo 0)"
             """;
 
@@ -43,7 +45,17 @@ class ReleaseScriptTest {
             running=$(cat "$FAKE_STATE/running" 2> /dev/null)
             case "$1" in
               compose) [ -n "$running" ] && echo worker-cid ;;
-              inspect) echo "ghcr.io/example/gyeongjung-server:$running" ;;
+              ps)
+                [ -f "$FAKE_STATE/ps_fail" ] || [ -f "$FAKE_STATE/ps_fail_before" ] && exit 1
+                cut -d' ' -f2 "$FAKE_STATE/containers" 2> /dev/null
+                ;;
+              inspect)
+                if [ "$3" = "{{.Config.Image}}" ]; then
+                  echo "ghcr.io/example/gyeongjung-server:$running"
+                else
+                  cat "$FAKE_STATE/containers" 2> /dev/null
+                fi
+                ;;
             esac
             exit 0
             """;
@@ -412,6 +424,128 @@ class ReleaseScriptTest {
                 .contains(PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_EXECUTE);
     }
 
+    // docker inspect가 내는 줄: 프로젝트 라벨(없으면 -), ID, 상태, 시작 시각, 재시작 횟수, 공개 포트
+    private static final String OURS = "gyeongjung aaa111 running 2026-12-15T01:00:00Z 0 {}";
+    private static final String OURS_RECREATED =
+            "gyeongjung aaa222 running 2026-12-15T02:00:00Z 0 {}";
+    private static final String NEIGHBOR =
+            "mogakjak bbb111 running 2026-12-01T00:00:00Z 0 {\"8080/tcp\":[{\"HostPort\":\"8080\"}]}";
+    private static final String PLAIN = "- ccc111 exited 2026-11-01T00:00:00Z 0 {}";
+
+    @Test
+    void 배포가_우리_컨테이너만_바꿨으면_이웃_비교를_통과한다() throws IOException, InterruptedException {
+        // given
+        String second = commitVersion("v2");
+        containers(List.of(OURS, NEIGHBOR, PLAIN), List.of(OURS_RECREATED, NEIGHBOR, PLAIN));
+
+        // when
+        ProcessOutput result = release("deploy", second);
+
+        // then
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(result.output()).contains("이웃 컨테이너 2개가 배포 전과 같다");
+    }
+
+    @Test
+    void 이웃_컨테이너가_다시_시작되거나_다시_만들어지거나_멈추거나_포트가_바뀌면_13으로_알린다()
+            throws IOException, InterruptedException {
+        // given
+        List<String> changes =
+                List.of(
+                        NEIGHBOR.replace("2026-12-01T00:00:00Z 0", "2026-12-15T02:00:00Z 1"),
+                        NEIGHBOR.replace("bbb111", "bbb999"),
+                        NEIGHBOR.replace("running", "exited"),
+                        NEIGHBOR.replace("\"HostPort\":\"8080\"", "\"HostPort\":\"9090\""));
+        List<String> missed = new ArrayList<>();
+
+        // when
+        for (String changed : changes) {
+            String commit = commitVersion("v" + changes.indexOf(changed));
+            containers(List.of(OURS, NEIGHBOR, PLAIN), List.of(OURS_RECREATED, changed, PLAIN));
+            ProcessOutput result = release("deploy", commit);
+            if (result.exitCode() != 13 || !result.output().contains("이웃 컨테이너가 배포 전과 다르다")) {
+                missed.add(changed + " -> " + result.exitCode());
+            }
+            running(commit);
+        }
+        containers(List.of(OURS, NEIGHBOR), List.of(OURS));
+        ProcessOutput removed = release("deploy", commitVersion("removed"));
+
+        // then: 우리를 되돌려도 이웃이 낫지 않으므로 롤백하지 않고 알린다
+        assertThat(missed).as("놓친 변화").isEmpty();
+        assertThat(removed.exitCode()).as("이웃 컨테이너가 사라짐").isEqualTo(13);
+        assertThat(calls()).hasSize(changes.size() + 1);
+    }
+
+    @Test
+    void 이웃의_이름이나_포트는_공개되는_배포_로그에_쓰지_않고_서버에만_남긴다() throws IOException, InterruptedException {
+        // given
+        String second = commitVersion("v2");
+        String changed = NEIGHBOR.replace("\"HostPort\":\"8080\"", "\"HostPort\":\"9090\"");
+        containers(List.of(OURS, NEIGHBOR), List.of(OURS, changed));
+
+        // when: 호출한 쪽의 umask가 느슨해도 이웃 정보 파일은 소유자만 읽어야 한다
+        ProcessOutput result = release("deploy", second, "022");
+
+        // then
+        assertThat(result.output()).doesNotContain("mogakjak", "bbb111", "8080", "9090");
+        try (var files = Files.list(temp.resolve("home/.gyeongjung"))) {
+            Path detail =
+                    files.filter(f -> f.getFileName().toString().startsWith("neighbors-"))
+                            .findFirst()
+                            .orElseThrow();
+            assertThat(Files.readString(detail)).contains("8080", "9090");
+            assertThat(Files.getPosixFilePermissions(detail))
+                    .doesNotContain(
+                            PosixFilePermission.GROUP_READ, PosixFilePermission.OTHERS_READ);
+        }
+    }
+
+    @Test
+    void 롤백된_배포는_이웃이_바뀌어도_롤백의_종료_코드를_지킨다() throws IOException, InterruptedException {
+        // given
+        String second = commitVersion("v2");
+        containers(List.of(OURS, NEIGHBOR), List.of(OURS, NEIGHBOR.replace("bbb111", "bbb999")));
+        deployExits(20);
+
+        // when
+        ProcessOutput result = release("deploy", second);
+
+        // then
+        assertThat(result.exitCode()).isEqualTo(20);
+        assertThat(result.output()).contains("이웃 컨테이너가 배포 전과 다르다");
+    }
+
+    @Test
+    void 컨테이너_목록을_읽지_못하면_비교는_건너뛰고_배포는_한다() throws IOException, InterruptedException {
+        // given
+        String second = commitVersion("v2");
+        Files.createFile(temp.resolve("state/ps_fail"));
+
+        // when
+        ProcessOutput result = release("deploy", second);
+
+        // then
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(result.output()).contains("이웃 컨테이너 비교를 건너뛴다");
+        assertThat(calls()).hasSize(1);
+    }
+
+    @Test
+    void 배포_전_목록을_읽지_못했으면_배포_뒤_목록과_비교하지_않는다() throws IOException, InterruptedException {
+        // given: 비교하면 빈 목록과 비교해서 이웃이 모두 새로 생긴 것으로 잘못 알린다
+        String second = commitVersion("v2");
+        containers(List.of(OURS, NEIGHBOR), List.of(OURS, NEIGHBOR));
+        Files.createFile(temp.resolve("state/ps_fail_before"));
+
+        // when
+        ProcessOutput result = release("deploy", second);
+
+        // then
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(result.output()).doesNotContain("이웃 컨테이너가 배포 전과 다르다");
+    }
+
     @Test
     void 입력이_올바르지_않으면_2로_끝난다() throws IOException, InterruptedException {
         // when & then
@@ -422,11 +556,16 @@ class ReleaseScriptTest {
 
     private ProcessOutput release(String mode, String tag)
             throws IOException, InterruptedException {
+        return release(mode, tag, "077");
+    }
+
+    private ProcessOutput release(String mode, String tag, String umask)
+            throws IOException, InterruptedException {
         ProcessBuilder builder =
                 new ProcessBuilder(
                                 "bash",
                                 "-c",
-                                "umask 077; exec \"$@\"",
+                                "umask " + umask + "; exec \"$@\"",
                                 "-",
                                 server.resolve("ops/release.sh").toString(),
                                 mode,
@@ -444,6 +583,7 @@ class ReleaseScriptTest {
         env.put("GIT_CONFIG_NOSYSTEM", "1");
         env.put("PATH", temp.resolve("bin") + File.pathSeparator + System.getenv("PATH"));
         env.put("FAKE_STATE", temp.resolve("state").toString());
+        env.put("HOME", temp.resolve("home").toString());
     }
 
     private String commitVersion(String version) throws IOException, InterruptedException {
@@ -482,6 +622,11 @@ class ReleaseScriptTest {
 
     private void running(String tag) throws IOException {
         Files.writeString(temp.resolve("state/running"), tag);
+    }
+
+    private void containers(List<String> before, List<String> after) throws IOException {
+        Files.write(temp.resolve("state/containers"), before);
+        Files.write(temp.resolve("state/containers_after"), after);
     }
 
     private void preflightExits(int code) throws IOException {

@@ -3,7 +3,7 @@
 # 사용법: IMAGE_REGISTRY=ghcr.io/<소유자> ops/release.sh deploy|auto <태그>
 #   deploy  사람이 누른 배포와 롤백. 항상 배포한다
 #   auto    머지 뒤의 자동 배포. 도는 버전과 비교해 문서와 시험만 바뀌었거나 더 새롭지 않으면 배포하지 않는다
-# 종료 코드: 4 배포할 변경이 없음(auto), 10 배포 전 단계 실패(서버 파일도 원래대로), 12 사전 점검이 막음(auto, 서버 파일도 원래대로),
+# 종료 코드: 4 배포할 변경이 없음(auto), 13 배포는 됐지만 이웃 컨테이너가 배포 전과 다름, 10 배포 전 단계 실패(서버 파일도 원래대로), 12 사전 점검이 막음(auto, 서버 파일도 원래대로),
 #            30 서버 파일이 일부만 바뀌었을 수 있음(사람이 봐야 함), 2 입력 오류, 그 외는 ops/deploy.sh의 종료 코드
 set -uo pipefail
 
@@ -24,6 +24,36 @@ running_commit() {
     [ -n "$cid" ] || return 1
     image=$(docker inspect -f '{{.Config.Image}}' "$cid") || return 1
     git rev-parse --verify --quiet "${image##*:}^{commit}"
+}
+
+# 우리 프로젝트가 아닌 컨테이너(같은 서버의 이웃 서비스)의 상태를 한 줄씩 낸다. 배포 전후를 비교해 배포가 이웃을 건드렸는지 본다(#94).
+# 줄: 프로젝트 라벨(없으면 -), ID, 상태, 시작 시각, 재시작 횟수, 공개 포트. 다시 시작, 다시 만들기, 멈춤, 포트 변경이 모두 드러난다.
+neighbor_snapshot() {
+    local ids
+    ids=$(docker ps -aq --no-trunc) || return 1
+    [ -n "$ids" ] || return 0
+    # shellcheck disable=SC2086 # ID는 공백 없는 16진수라 그대로 나눠 넘긴다
+    docker inspect -f '{{with index .Config.Labels "com.docker.compose.project"}}{{.}}{{else}}-{{end}} {{.Id}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}} {{json .HostConfig.PortBindings}}' $ids \
+        | awk '$1 != "gyeongjung"' | sort
+}
+
+# 공개 저장소라 워크플로 로그가 공개된다. 이웃의 이름, ID, 포트는 로그에 쓰지 않고 배포 사용자 홈에만 남긴다.
+compare_neighbors() { # 배포 전 목록
+    local after detail count
+    if ! after=$(neighbor_snapshot); then
+        echo "컨테이너 목록을 읽지 못해서 이웃 컨테이너 비교를 건너뛴다" >&2
+        return 0
+    fi
+    count=$(printf '%s' "$1" | grep -c .)
+    if [ "$1" = "$after" ]; then
+        echo "이웃 컨테이너 ${count}개가 배포 전과 같다"
+        return 0
+    fi
+    mkdir -p "$HOME/.gyeongjung"
+    detail="$HOME/.gyeongjung/neighbors-$(date -u +%Y%m%dT%H%M%SZ).txt"
+    (umask 077 && diff <(printf '%s\n' "$1") <(printf '%s\n' "$after") > "$detail")
+    echo "이웃 컨테이너가 배포 전과 다르다(배포 전 ${count}개). 우리 배포 탓인지 이웃 스스로 바뀐 것인지 서버의 ~/.gyeongjung/$(basename "$detail")에서 본다" >&2
+    return 1
 }
 
 # 서버가 하는 일을 바꾸지 않는 것이 확실한 경로만 뺀다. 모르는 경로가 바뀌었거나 비교에 실패하면 배포한다.
@@ -78,8 +108,17 @@ if [ "$synced" -eq 1 ]; then
     previous=$original
     if [ -n "$running" ] && git cat-file -e "$running:ops/sync-repo.sh" 2> /dev/null; then previous=$running; fi
 fi
+neighbors_ok=1
+if ! neighbors_before=$(neighbor_snapshot); then
+    neighbors_ok=0
+    echo "컨테이너 목록을 읽지 못해서 이웃 컨테이너 비교를 건너뛴다" >&2
+fi
 PREVIOUS_COMMIT=$previous ops/deploy.sh "$tag"
 code=$?
+# 이웃이 바뀌었으면 알리되 롤백하지 않는다. 우리 탓인지 알 수 없고 우리를 되돌려도 이웃이 낫지 않는다.
+if [ "$neighbors_ok" -eq 1 ] && ! compare_neighbors "$neighbors_before" && [ "$code" -eq 0 ]; then
+    code=13
+fi
 if [ "$code" -eq 10 ] && [ "$synced" -eq 1 ]; then
     restore_original
 fi
