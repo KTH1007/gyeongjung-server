@@ -41,7 +41,7 @@ neighbor_snapshot() {
 
 # 공개 저장소라 워크플로 로그가 공개된다. 이웃의 이름, ID, 포트는 로그에 쓰지 않고 배포 사용자 홈에만 남긴다.
 compare_neighbors() { # 배포 전 목록
-    local after detail count changes
+    local after detail count changes changed added summary
     if ! after=$(neighbor_snapshot); then
         echo "컨테이너 목록을 읽지 못해서 이웃 컨테이너 비교를 건너뛴다" >&2
         return 0
@@ -51,14 +51,19 @@ compare_neighbors() { # 배포 전 목록
         echo "이웃 컨테이너 ${count}개가 배포 전과 같다"
         return 0
     fi
+    # 이름 없이 개수만 공개한다. 다시 만들어진 컨테이너는 ID가 바뀌므로 "바뀌거나 사라짐"과 "새 컨테이너"에 하나씩 잡힌다.
+    changed=$(comm -23 <(printf '%s\n' "$1" | sort) <(printf '%s\n' "$after" | sort) | grep -c .)
+    added=$(comm -13 <(printf '%s\n' "$1" | awk 'NF { print $2 }' | sort) \
+        <(printf '%s\n' "$after" | awk 'NF { print $2 }' | sort) | grep -c .)
+    summary="배포 전 ${count}개 중 ${changed}개가 바뀌거나 사라짐, 새 컨테이너 ${added}개"
     detail="$HOME/.gyeongjung/neighbors-$(date -u +%Y%m%dT%H%M%SZ).txt"
     # 차이를 먼저 변수에 담아 diff의 "다르다"(1)와 파일 쓰기 실패를 섞지 않는다.
     changes=$(diff <(printf '%s\n' "$1") <(printf '%s\n' "$after"))
     if mkdir -p "$HOME/.gyeongjung" 2> /dev/null \
         && (umask 077 && printf '%s\n' "$changes" > "$detail") 2> /dev/null; then
-        echo "이웃 컨테이너가 배포 전과 다르다(배포 전 ${count}개). 우리 배포 탓인지 이웃 스스로 바뀐 것인지 서버의 ~/.gyeongjung/$(basename "$detail")에서 본다" >&2
+        echo "이웃 컨테이너가 배포 전과 다르다(${summary}). 우리 배포 탓인지 이웃 스스로 바뀐 것인지 서버의 ~/.gyeongjung/$(basename "$detail")에서 본다" >&2
     else
-        echo "이웃 컨테이너가 배포 전과 다르다(배포 전 ${count}개). 차이를 서버에 저장하지 못했다(배포 사용자 홈의 공간과 권한을 본다). 이웃 컨테이너를 지금 직접 본다" >&2
+        echo "이웃 컨테이너가 배포 전과 다르다(${summary}). 차이를 서버에 저장하지 못했다(배포 사용자 홈의 공간과 권한을 본다). 이웃 컨테이너를 지금 직접 본다" >&2
     fi
     return 1
 }

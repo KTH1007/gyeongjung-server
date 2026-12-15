@@ -485,6 +485,33 @@ class ReleaseScriptTest {
     }
 
     @Test
+    void 바뀌거나_사라진_이웃과_새로_생긴_컨테이너의_개수를_로그에_쓴다() throws IOException, InterruptedException {
+        // given: 배포 전 이웃 3개 중 1개가 다시 시작됐다. 다음 배포에서는 1개가 다시 만들어지고(새 ID) 1개가 새로 생겼다
+        String third = "- ddd111 running 2026-11-02T00:00:00Z 0 {}";
+        String restarted = NEIGHBOR.replace("2026-12-01T00:00:00Z", "2026-12-15T02:00:00Z");
+        containers(
+                List.of(OURS, NEIGHBOR, PLAIN, third),
+                List.of(OURS_RECREATED, restarted, PLAIN, third));
+
+        // when
+        String v2 = commitVersion("v2");
+        ProcessOutput first = release("deploy", v2);
+        running(v2);
+        containers(
+                List.of(OURS, NEIGHBOR, PLAIN),
+                List.of(
+                        OURS,
+                        NEIGHBOR.replace("bbb111", "bbb999"),
+                        PLAIN,
+                        "- eee111 running 2026-12-15T02:00:00Z 0 {}"));
+        ProcessOutput second = release("deploy", commitVersion("v3"));
+
+        // then
+        assertThat(first.output()).contains("배포 전 3개 중 1개가 바뀌거나 사라짐, 새 컨테이너 0개");
+        assertThat(second.output()).contains("배포 전 2개 중 1개가 바뀌거나 사라짐, 새 컨테이너 2개");
+    }
+
+    @Test
     void 이웃의_이름이나_포트는_공개되는_배포_로그에_쓰지_않고_서버에만_남긴다() throws IOException, InterruptedException {
         // given
         String second = commitVersion("v2");
