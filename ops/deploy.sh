@@ -76,9 +76,13 @@ wait_healthy() { # 서비스 이름
 }
 
 # 스모크는 worker와 Prometheus만 본다. nginx가 설정 오류로 못 뜨면 외부 접속이 끊긴 채 배포가 성공으로 끝난다.
+# 실패하면 롤백이 nginx를 이전 설정으로 다시 만들어 이 컨테이너의 로그가 사라지므로 지금 남긴다(배포 로그에 남는다).
 wait_nginx() {
     [ "$has_nginx" -eq 1 ] || return 0
-    wait_healthy nginx
+    wait_healthy nginx && return 0
+    echo "nginx 로그(마지막 50줄):" >&2
+    compose logs --no-color --tail 50 nginx >&2
+    return 1
 }
 
 # Prometheus가 새 worker를 다시 긁기까지 몇 초 걸려서 스모크는 처음 몇 번 실패할 수 있다.
