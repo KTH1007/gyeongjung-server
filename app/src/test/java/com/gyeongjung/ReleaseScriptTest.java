@@ -46,10 +46,17 @@ class ReleaseScriptTest {
             case "$1" in
               compose) [ -n "$running" ] && echo worker-cid ;;
               ps)
-                [ -f "$FAKE_STATE/ps_fail" ] || [ -f "$FAKE_STATE/ps_fail_before" ] && exit 1
+                if [ -f "$FAKE_STATE/ps_fail" ] || [ -f "$FAKE_STATE/ps_fail_before" ]; then
+                  echo "Error: No such object: bbb111" >&2
+                  exit 1
+                fi
                 cut -d' ' -f2 "$FAKE_STATE/containers" 2> /dev/null
                 ;;
               inspect)
+                if [ "$3" != "{{.Config.Image}}" ] && [ -f "$FAKE_STATE/inspect_fail" ]; then
+                  echo "Error: No such object: bbb111" >&2
+                  exit 1
+                fi
                 if [ "$3" = "{{.Config.Image}}" ]; then
                   echo "ghcr.io/example/gyeongjung-server:$running"
                 else
@@ -528,7 +535,40 @@ class ReleaseScriptTest {
         // then
         assertThat(result.exitCode()).as(result.output()).isZero();
         assertThat(result.output()).contains("이웃 컨테이너 비교를 건너뛴다");
+        assertThat(result.output()).as("docker 오류에 담긴 이웃 ID").doesNotContain("bbb111");
         assertThat(calls()).hasSize(1);
+    }
+
+    @Test
+    void 목록을_받은_직후_이웃이_지워져_inspect가_실패해도_이웃_ID를_로그에_쓰지_않는다()
+            throws IOException, InterruptedException {
+        // given
+        String second = commitVersion("v2");
+        containers(List.of(OURS, NEIGHBOR), List.of(OURS, NEIGHBOR));
+        Files.createFile(temp.resolve("state/inspect_fail"));
+
+        // when
+        ProcessOutput result = release("deploy", second);
+
+        // then
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(result.output()).contains("이웃 컨테이너 비교를 건너뛴다").doesNotContain("bbb111");
+    }
+
+    @Test
+    void 차이를_서버에_저장하지_못하면_13은_지키고_저장하지_못했다고_알린다() throws IOException, InterruptedException {
+        // given: 홈의 기록 폴더 자리에 파일이 있어서 폴더를 만들 수 없다
+        String second = commitVersion("v2");
+        containers(List.of(OURS, NEIGHBOR), List.of(OURS, NEIGHBOR.replace("bbb111", "bbb999")));
+        Files.createDirectories(temp.resolve("home"));
+        Files.writeString(temp.resolve("home/.gyeongjung"), "");
+
+        // when
+        ProcessOutput result = release("deploy", second);
+
+        // then
+        assertThat(result.exitCode()).isEqualTo(13);
+        assertThat(result.output()).contains("차이를 서버에 저장하지 못했다").doesNotContain("에서 본다");
     }
 
     @Test
