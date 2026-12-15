@@ -27,19 +27,21 @@ running_commit() {
 }
 
 # 우리 프로젝트가 아닌 컨테이너(같은 서버의 이웃 서비스)의 상태를 한 줄씩 낸다. 배포 전후를 비교해 배포가 이웃을 건드렸는지 본다(#94).
-# 줄: 프로젝트 라벨(없으면 -), ID, 상태, 시작 시각, 재시작 횟수, 공개 포트. 다시 시작, 다시 만들기, 멈춤, 포트 변경이 모두 드러난다.
+# 줄: 프로젝트 라벨(없으면 -), ID, 상태, 시작 시각, 재시작 횟수, 요청한 포트, 실제로 받은 포트. 다시 시작, 다시 만들기, 멈춤, 포트 변경이 모두 드러난다.
+# 요청한 호스트 포트가 비어 있으면(-p 127.0.0.1::80) docker가 고른 포트는 NetworkSettings.Ports에만 있다.
+# docker 오류 메시지에는 이웃의 ID가 담기고 이 출력은 공개 로그로 가므로 버린다.
 neighbor_snapshot() {
     local ids
-    ids=$(docker ps -aq --no-trunc) || return 1
+    ids=$(docker ps -aq --no-trunc 2> /dev/null) || return 1
     [ -n "$ids" ] || return 0
     # shellcheck disable=SC2086 # ID는 공백 없는 16진수라 그대로 나눠 넘긴다
-    docker inspect -f '{{with index .Config.Labels "com.docker.compose.project"}}{{.}}{{else}}-{{end}} {{.Id}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}} {{json .HostConfig.PortBindings}}' $ids \
+    docker inspect -f '{{with index .Config.Labels "com.docker.compose.project"}}{{.}}{{else}}-{{end}} {{.Id}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}} {{json .HostConfig.PortBindings}} {{json .NetworkSettings.Ports}}' $ids 2> /dev/null \
         | awk '$1 != "gyeongjung"' | sort
 }
 
 # 공개 저장소라 워크플로 로그가 공개된다. 이웃의 이름, ID, 포트는 로그에 쓰지 않고 배포 사용자 홈에만 남긴다.
 compare_neighbors() { # 배포 전 목록
-    local after detail count
+    local after detail count changes
     if ! after=$(neighbor_snapshot); then
         echo "컨테이너 목록을 읽지 못해서 이웃 컨테이너 비교를 건너뛴다" >&2
         return 0
@@ -49,10 +51,15 @@ compare_neighbors() { # 배포 전 목록
         echo "이웃 컨테이너 ${count}개가 배포 전과 같다"
         return 0
     fi
-    mkdir -p "$HOME/.gyeongjung"
     detail="$HOME/.gyeongjung/neighbors-$(date -u +%Y%m%dT%H%M%SZ).txt"
-    (umask 077 && diff <(printf '%s\n' "$1") <(printf '%s\n' "$after") > "$detail")
-    echo "이웃 컨테이너가 배포 전과 다르다(배포 전 ${count}개). 우리 배포 탓인지 이웃 스스로 바뀐 것인지 서버의 ~/.gyeongjung/$(basename "$detail")에서 본다" >&2
+    # 차이를 먼저 변수에 담아 diff의 "다르다"(1)와 파일 쓰기 실패를 섞지 않는다.
+    changes=$(diff <(printf '%s\n' "$1") <(printf '%s\n' "$after"))
+    if mkdir -p "$HOME/.gyeongjung" 2> /dev/null \
+        && (umask 077 && printf '%s\n' "$changes" > "$detail") 2> /dev/null; then
+        echo "이웃 컨테이너가 배포 전과 다르다(배포 전 ${count}개). 우리 배포 탓인지 이웃 스스로 바뀐 것인지 서버의 ~/.gyeongjung/$(basename "$detail")에서 본다" >&2
+    else
+        echo "이웃 컨테이너가 배포 전과 다르다(배포 전 ${count}개). 차이를 서버에 저장하지 못했다(배포 사용자 홈의 공간과 권한을 본다). 이웃 컨테이너를 지금 직접 본다" >&2
+    fi
     return 1
 }
 

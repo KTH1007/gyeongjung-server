@@ -45,6 +45,8 @@ class NeighborSnapshotIT {
 
         // when
         List<String> before = snapshot();
+        // 요청은 빈 호스트 포트(127.0.0.1::80)라서 실제로 받은 포트는 따로 적어야 사람이 찾아갈 수 있다. 다시 시작하면 바뀌므로 지금 읽는다
+        String hostPort = docker("port", name("neighbor"), "80/tcp").strip().replaceAll(".*:", "");
         docker("restart", name("ours"));
         List<String> oursRestarted = snapshot();
         docker("restart", name("neighbor"));
@@ -56,7 +58,7 @@ class NeighborSnapshotIT {
         assertThat(before).noneMatch(line -> line.contains(ours));
         assertThat(line(before, neighbor))
                 .startsWith("neighbor-" + suffix)
-                .contains("running", "80/tcp");
+                .contains("running", "80/tcp", "\"HostPort\":\"" + hostPort + "\"");
         assertThat(line(before, plain)).startsWith("- ");
         assertThat(line(oursRestarted, neighbor)).as("우리만 다시 시작").isEqualTo(line(before, neighbor));
         assertThat(line(neighborRestarted, neighbor))
