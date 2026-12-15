@@ -68,6 +68,19 @@ class RemoteDeployScriptTest {
     }
 
     @Test
+    void 서버가_이웃_컨테이너가_바뀌었다고_13을_내면_그대로_알리고_배포_뒤_점검도_한다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // when
+        Result result = run(temp, Map.of("FAKE_DEPLOY_EXIT", "13"), TAG);
+
+        // then
+        assertThat(result.exitCode()).isEqualTo(13);
+        assertThat(result.output()).contains("이웃 컨테이너");
+        assertThat(result.calls()).hasSize(3);
+        assertThat(result.calls().get(2)).endsWith(" preflight");
+    }
+
+    @Test
     void 배포_뒤_점검이_실패하면_13으로_알리고_배포가_실패했으면_배포의_종료_코드를_지킨다(@TempDir Path temp)
             throws IOException, InterruptedException {
         // when: 배포 뒤 이웃 서비스가 죽은 상황
