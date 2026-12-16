@@ -5,7 +5,9 @@ build/
 .idea/
 *.iml
 .vscode/
-out/
+# IntelliJ 빌드 출력. 패턴을 out/로 두면 포트 패키지(application/port/out)까지 무시된다
+/out/
+/*/out/
 .DS_Store
 .env
 .env.*
