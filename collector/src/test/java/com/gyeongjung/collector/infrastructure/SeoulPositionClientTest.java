@@ -328,6 +328,24 @@ class SeoulPositionClientTest {
                         });
     }
 
+    @Test
+    void 리디렉션을_따라가지_않고_API_오류로_알린다() {
+        // given
+        seoul.stubFor(
+                get(anyUrl())
+                        .willReturn(aResponse().withStatus(302).withHeader("Location", "/moved")));
+        seoul.stubFor(
+                get(urlEqualTo("/moved"))
+                        .willReturn(seoulJson("{\"errorMessage\":{\"code\":\"INFO-200\"}}")));
+
+        // when & then
+        assertThatThrownBy(() -> client().fetch())
+                .isInstanceOfSatisfying(
+                        PositionSourceException.class,
+                        e -> assertThat(e.getApiCode()).isEqualTo("HTTP-302"));
+        seoul.verify(0, getRequestedFor(urlEqualTo("/moved")));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "<html>점검 중</html>", "{\"errorMessage\":", "not json"})
     void JSON이_아닌_본문은_깨진_응답으로_알린다(String body) {
