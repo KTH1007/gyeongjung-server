@@ -27,4 +27,21 @@ class DockerfileSecurityUpdateTest {
         // 목록을 지우지 않으면 이미지가 그만큼 커진다.
         assertThat(finalStage).contains("rm -rf /var/lib/apt/lists/*");
     }
+
+    // pebble은 베이스 이미지에 들어 있는 Go 실행 파일이라 apt upgrade로 고쳐지지 않는다. 앱은 쓰지 않는다(#97).
+    @Test
+    void 최종_이미지는_쓰지_않는_pebble을_root일_때_지운다() throws IOException {
+        // given
+        String dockerfile = Files.readString(RepositoryFiles.root().resolve("Dockerfile"));
+        String finalStage = dockerfile.substring(dockerfile.lastIndexOf("\nFROM ") + 1);
+
+        // when
+        int remove = finalStage.indexOf("rm -f /usr/bin/pebble");
+        int user = finalStage.indexOf("\nUSER app");
+
+        // then
+        assertThat(remove).as("최종 단계의 pebble 삭제").isGreaterThanOrEqualTo(0);
+        // USER app 뒤에는 /usr/bin의 파일을 지울 권한이 없다.
+        assertThat(user).as("USER app").isGreaterThan(remove);
+    }
 }
