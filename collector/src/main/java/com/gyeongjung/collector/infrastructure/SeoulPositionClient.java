@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.NestedExceptionUtils;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -79,15 +81,25 @@ public class SeoulPositionClient implements PositionSource {
     }
 
     private String request() {
+        ResponseEntity<String> response;
         try {
-            return restClient.get().uri(PATH, key, LINE).retrieve().body(String.class);
+            response = restClient.get().uri(PATH, key, LINE).retrieve().toEntity(String.class);
         } catch (RestClientResponseException e) {
-            String code = "HTTP-" + e.getStatusCode().value();
-            throw PositionSourceException.apiError(code, "서울 위치 API 오류 " + code);
+            throw httpError(e.getStatusCode());
         } catch (RestClientException | IllegalArgumentException e) {
             // 응답이 HTTP 형식이 아니면 Spring이 상태 코드 -1을 감싸지 않고 IllegalArgumentException으로 던진다.
             throw PositionSourceException.transport("서울 위치 API 통신 실패: " + rootCause(e), null);
         }
+        // 기본 처리기는 4xx와 5xx만 예외로 바꿔서 3xx는 여기서 거른다.
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw httpError(response.getStatusCode());
+        }
+        return response.getBody();
+    }
+
+    private PositionSourceException httpError(HttpStatusCode status) {
+        String code = "HTTP-" + status.value();
+        return PositionSourceException.apiError(code, "서울 위치 API 오류 " + code);
     }
 
     // Spring 예외 메시지에는 키가 든 요청 주소가 있어서, 원인 예외를 달지 않고 가장 안쪽 원인만 글로 남긴다.

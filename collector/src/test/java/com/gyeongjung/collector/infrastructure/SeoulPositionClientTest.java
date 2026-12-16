@@ -311,7 +311,7 @@ class SeoulPositionClientTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {404, 500, 503})
+    @ValueSource(ints = {302, 304, 404, 500, 503})
     void 오류_상태_코드면_API_오류로_알린다(int status) {
         // given
         seoul.stubFor(
