@@ -5,6 +5,8 @@ import com.gyeongjung.collector.application.port.out.PositionSnapshot;
 import com.gyeongjung.collector.application.port.out.PositionSource;
 import com.gyeongjung.collector.application.port.out.PositionSourceException;
 import com.gyeongjung.shared.logging.SecretMasker;
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -41,7 +43,16 @@ public class SeoulPositionClient implements PositionSource {
     private final JsonMapper json = JsonMapper.builder().build();
 
     public SeoulPositionClient(SeoulApiProperties properties, Clock clock) {
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        SimpleClientHttpRequestFactory requestFactory =
+                new SimpleClientHttpRequestFactory() {
+                    @Override
+                    protected void prepareConnection(
+                            HttpURLConnection connection, String httpMethod) throws IOException {
+                        super.prepareConnection(connection, httpMethod);
+                        // 3xx를 처음 받은 그대로 봐야 해서 GET 리디렉션 자동 추적을 끈다.
+                        connection.setInstanceFollowRedirects(false);
+                    }
+                };
         requestFactory.setConnectTimeout(properties.connectTimeout());
         requestFactory.setReadTimeout(properties.readTimeout());
         this.restClient =
