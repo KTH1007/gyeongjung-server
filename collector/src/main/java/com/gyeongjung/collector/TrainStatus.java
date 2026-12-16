@@ -13,6 +13,10 @@ public enum TrainStatus {
         this.code = code;
     }
 
+    public String code() {
+        return code;
+    }
+
     public static Optional<TrainStatus> fromCode(String code) {
         return Arrays.stream(values()).filter(status -> status.code.equals(code)).findFirst();
     }

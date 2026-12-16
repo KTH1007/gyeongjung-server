@@ -1,6 +1,9 @@
 package com.gyeongjung.collector.infrastructure;
 
+import com.gyeongjung.collector.Direction;
+import com.gyeongjung.collector.TrainStatus;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -31,11 +34,13 @@ class RawPositionEventEntity {
     @Column(name = "station_name", nullable = false, length = 32)
     private String stationName;
 
+    @Convert(converter = TrainStatusConverter.class)
     @Column(name = "train_status", nullable = false, columnDefinition = "TINYINT")
-    private int trainStatus;
+    private TrainStatus trainStatus;
 
+    @Convert(converter = DirectionConverter.class)
     @Column(name = "direction", nullable = false, columnDefinition = "TINYINT")
-    private int direction;
+    private Direction direction;
 
     @Column(name = "destination_id", nullable = false, length = 16)
     private String destinationId;
@@ -60,8 +65,8 @@ class RawPositionEventEntity {
             String trainNo,
             String stationId,
             String stationName,
-            int trainStatus,
-            int direction,
+            TrainStatus trainStatus,
+            Direction direction,
             String destinationId,
             String destinationName,
             boolean express,

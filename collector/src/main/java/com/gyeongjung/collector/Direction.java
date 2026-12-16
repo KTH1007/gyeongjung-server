@@ -14,6 +14,10 @@ public enum Direction {
         this.code = code;
     }
 
+    public String code() {
+        return code;
+    }
+
     public static Optional<Direction> fromCode(String code) {
         return Arrays.stream(values()).filter(direction -> direction.code.equals(code)).findFirst();
     }
