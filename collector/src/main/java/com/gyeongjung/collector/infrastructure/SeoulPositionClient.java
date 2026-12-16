@@ -1,0 +1,123 @@
+package com.gyeongjung.collector.infrastructure;
+
+import com.gyeongjung.collector.PositionEvent;
+import com.gyeongjung.collector.application.port.out.PositionSnapshot;
+import com.gyeongjung.collector.application.port.out.PositionSource;
+import com.gyeongjung.collector.application.port.out.PositionSourceException;
+import com.gyeongjung.shared.logging.SecretMasker;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@Slf4j
+public class SeoulPositionClient implements PositionSource {
+
+    private static final String LINE = "경의중앙선";
+
+    // 노선에 동시에 다니는 열차가 수십 대라 300이면 한 번에 모두 받는다.
+    private static final String PATH = "/api/subway/{key}/json/realtimePosition/0/300/{line}";
+
+    private static final String OK = "INFO-000";
+    private static final String NO_DATA = "INFO-200";
+
+    // 매분 남을 수 있어 모양을 알아볼 만큼만 남긴다.
+    private static final int LOGGED_BODY_LIMIT = 500;
+
+    private final RestClient restClient;
+    private final String key;
+    private final Clock clock;
+    private final JsonMapper json = JsonMapper.builder().build();
+
+    public SeoulPositionClient(SeoulApiProperties properties, Clock clock) {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(properties.connectTimeout());
+        requestFactory.setReadTimeout(properties.readTimeout());
+        this.restClient =
+                RestClient.builder()
+                        .baseUrl(properties.baseUrl())
+                        .requestFactory(requestFactory)
+                        .build();
+        this.key = properties.key();
+        this.clock = clock;
+    }
+
+    @Override
+    public PositionSnapshot fetch() {
+        String body = request();
+        Instant fetchedAt = clock.instant();
+        JsonNode root = parse(body);
+        JsonNode rows = root.path("realtimePositionList");
+        String code = result(root, "code");
+        if (NO_DATA.equals(code)) {
+            return new PositionSnapshot(fetchedAt, List.of(), 0);
+        }
+        if (code == null && rows.isMissingNode()) {
+            // 실제로 왔지만 아직 정체를 모르는 응답이라 원문을 남긴다.
+            log.warn("서울 위치 응답에 결과 코드도 목록도 없다: {}", head(body));
+            return new PositionSnapshot(fetchedAt, List.of(), 0);
+        }
+        if (code != null && !OK.equals(code)) {
+            throw PositionSourceException.apiError(
+                    code, "서울 위치 API 오류 " + code + ": " + result(root, "message"));
+        }
+        List<PositionEvent> events =
+                rows.values().stream()
+                        .map(SeoulPositionRow::toEvent)
+                        .flatMap(Optional::stream)
+                        .toList();
+        return new PositionSnapshot(fetchedAt, events, rows.size() - events.size());
+    }
+
+    private String request() {
+        try {
+            return restClient.get().uri(PATH, key, LINE).retrieve().body(String.class);
+        } catch (RestClientResponseException e) {
+            String code = "HTTP-" + e.getStatusCode().value();
+            throw PositionSourceException.apiError(code, "서울 위치 API 오류 " + code);
+        } catch (RestClientException | IllegalArgumentException e) {
+            // 응답이 HTTP 형식이 아니면 Spring이 상태 코드 -1을 감싸지 않고 IllegalArgumentException으로 던진다.
+            throw PositionSourceException.transport("서울 위치 API 통신 실패: " + rootCause(e), null);
+        }
+    }
+
+    // Spring 예외 메시지에는 키가 든 요청 주소가 있어서, 원인 예외를 달지 않고 가장 안쪽 원인만 글로 남긴다.
+    private String rootCause(Throwable e) {
+        Throwable root = NestedExceptionUtils.getMostSpecificCause(e);
+        return (root.getClass().getSimpleName() + ": " + root.getMessage()).replace(key, "***");
+    }
+
+    private JsonNode parse(String body) {
+        if (body == null) {
+            throw PositionSourceException.malformed("서울 위치 응답 본문이 비었다", null);
+        }
+        try {
+            return json.readTree(body);
+        } catch (JacksonException e) {
+            throw PositionSourceException.malformed("서울 위치 응답이 JSON이 아니다", e);
+        }
+    }
+
+    // 정상 응답은 errorMessage 안에, 오류 응답은 최상위에 결과를 둔다.
+    private static String result(JsonNode root, String field) {
+        JsonNode value = root.path("errorMessage").path(field);
+        if (value.isMissingNode()) {
+            value = root.path(field);
+        }
+        return value.isString() ? value.asString() : null;
+    }
+
+    private static String head(String body) {
+        String masked = SecretMasker.mask(body);
+        return masked.substring(0, Math.min(masked.length(), LOGGED_BODY_LIMIT));
+    }
+}

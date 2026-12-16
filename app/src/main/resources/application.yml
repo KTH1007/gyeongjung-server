@@ -76,3 +76,12 @@ spring:
 
 app:
   role: worker
+
+seoul:
+  # source(live)는 기본값을 두지 않는다. 로컬과 시험이 실제 키로 서울 API를 부르지 않게 운영 설정에서만 켠다.
+  api:
+    base-url: http://swopenapi.seoul.go.kr
+    # 빈 기본값은 키가 없을 때 자리표시자 오류 대신 seoul.api.key 검증 오류로 알리려는 것이다.
+    key: ${SEOUL_KEY:}
+    connect-timeout: 3s
+    read-timeout: 10s
