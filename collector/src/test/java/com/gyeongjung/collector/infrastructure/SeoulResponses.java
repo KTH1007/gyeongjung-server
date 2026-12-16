@@ -42,7 +42,7 @@ final class SeoulResponses {
     private static List<String> readFixture() {
         try (InputStream in =
                 SeoulResponses.class.getResourceAsStream(
-                        "/fixtures/seoul-position-2026-11-10.jsonl")) {
+                        "/replay/seoul-position-2026-11-10.jsonl")) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().toList();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
