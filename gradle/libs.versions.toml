@@ -2,7 +2,7 @@
 spring-boot = "4.2.0"
 spring-modulith = "2.2.0"
 archunit = "1.5.1"
-wiremock = "3.13.2"
+wiremock = "3.13.3"
 spotless = "8.12.0"
 google-java-format = "2.0.0"
 checkstyle = "14.4.0"
