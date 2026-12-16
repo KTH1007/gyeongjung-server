@@ -3,11 +3,15 @@ package com.gyeongjung.collector.infrastructure;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.gyeongjung.collector.Direction;
+import com.gyeongjung.collector.TrainStatus;
 import com.gyeongjung.shared.MySqlContainerSupport;
+import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -25,6 +29,7 @@ class RawPositionEventSchemaIT extends MySqlContainerSupport {
     @Autowired RawPositionEventTestRepository events;
     @Autowired CollectionGapTestRepository gaps;
     @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired EntityManager entityManager;
 
     @Test
     void 같은_키를_두_번_저장하면_DataIntegrityViolationException이_발생한다() {
@@ -88,13 +93,54 @@ class RawPositionEventSchemaIT extends MySqlContainerSupport {
         assertThat(gap.getCreatedAt()).isEqualTo(stored);
     }
 
+    @Test
+    void 열차_상태와_방향은_서울_코드_숫자로_저장된다() {
+        // given
+        events.saveAndFlush(event("1001", TrainStatus.ENTERING, Direction.TOWARD_MUNSAN));
+        events.saveAndFlush(event("1002", TrainStatus.ARRIVED, Direction.TOWARD_YONGMUN));
+
+        // when
+        List<String> raw =
+                jdbcTemplate.queryForList(
+                        "select concat(train_status, ',', direction) from raw_position_event order by train_no",
+                        String.class);
+
+        // then
+        assertThat(raw).containsExactly("0,0", "1,1");
+    }
+
+    @Test
+    void 저장한_상태와_방향을_다시_읽으면_같은_enum이다() {
+        // given
+        RawPositionEventEntity saved =
+                events.saveAndFlush(event("1002", TrainStatus.ARRIVED, Direction.TOWARD_YONGMUN));
+        entityManager.clear();
+
+        // when
+        RawPositionEventEntity found = events.findById(saved.getId()).orElseThrow();
+
+        // then
+        assertThat(found.getTrainStatus()).isEqualTo(TrainStatus.ARRIVED);
+        assertThat(found.getDirection()).isEqualTo(Direction.TOWARD_YONGMUN);
+    }
+
     private static RawPositionEventEntity event(String trainNo, Instant receivedAt) {
+        return event(trainNo, TrainStatus.ARRIVED, Direction.TOWARD_MUNSAN, receivedAt);
+    }
+
+    private static RawPositionEventEntity event(
+            String trainNo, TrainStatus status, Direction direction) {
+        return event(trainNo, status, direction, Instant.parse("2026-11-10T13:14:29Z"));
+    }
+
+    private static RawPositionEventEntity event(
+            String trainNo, TrainStatus status, Direction direction, Instant receivedAt) {
         return RawPositionEventEntity.builder()
                 .trainNo(trainNo)
                 .stationId("K337")
                 .stationName("임진강")
-                .trainStatus(1)
-                .direction(0)
+                .trainStatus(status)
+                .direction(direction)
                 .destinationId("K331")
                 .destinationName("문산")
                 .express(false)
