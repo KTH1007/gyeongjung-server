@@ -145,6 +145,7 @@
   ```
   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T worker sh -c 'ls -l /var/log/gyeongjung; zgrep -nE "APPLICATION FAILED|Exception|ERROR|Caused by" /var/log/gyeongjung/gyeongjung.log.*.gz | tail -40'
   ```
+  - 그 로그에 `SeoulApiProperties failed`와 `Property: seoul.api.key`(`Value: ""`)가 있으면 운영 설정이 실시간 소스를 켰는데 서버 `.env`의 `SEOUL_KEY`가 없거나 비었다. 롤백으로 지금은 이전 버전이 돌고 있으니, 키를 넣고(`docs/deploy.md`의 "서울 API 키") **실패한 커밋**을 `tag`에 넣어 다시 배포한다. `Reason`은 언어 설정에 따라 달라서(로컬은 "공백일 수 없습니다") 속성 이름으로 찾는다. 키 값은 비었을 때만 실패하므로 로그에 실제 키가 나오지 않는다.
 - **"nginx가 unhealthy다" 또는 "nginx가 시간 안에 healthy가 되지 않았다"**: 새 설정으로 nginx가 뜨지 못했다(#61부터 배포가 기다린다). 롤백으로 이전 설정의 nginx가 다시 떠 있어서 `docker compose logs nginx`에는 실패한 컨테이너의 로그가 없다. 배포가 롤백 전에 실패한 nginx의 마지막 50줄을 남기므로 **배포 워크플로 로그의 "nginx 로그(마지막 50줄)"** 아래에서 `emerg`를 찾고, 서버 `.env` 값(`AOP_VERIFY` 등)과 인증서 볼륨처럼 CI가 못 보는 것부터 본다.
 - **"스모크" 아래에 `FAIL` 줄이 있다**: worker는 시작했는데 스모크의 검사 하나가 실패한 것이다(예: Prometheus 타깃). 이 경우 앱 로그에는 `APPLICATION FAILED`가 없다. 배포 워크플로 로그의 `스모크 (n/m)` 아래 `FAIL` 줄과 `ops/smoke.sh`를 본다.
 
