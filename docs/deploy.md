@@ -350,7 +350,14 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 
 **원칙**
 - **새것을 먼저 만들고 확인한 뒤 옛것을 지운다.** 반대로 하면 그 사이에 서비스나 알림이 끊긴다. 유출이 확실하면 예외로 옛것을 먼저 무효화하고 공백을 감수한다.
-- 서버 `.env`는 배포 사용자 소유에 권한 600이라 `ubuntu`로는 읽지도 고치지도 못한다. `sudo -u gyeongjung-deploy nano /opt/gyeongjung/.env`처럼 배포 사용자 권한으로 고친다. 컨테이너의 환경변수는 만들 때 정해지므로 `.env`를 고친 뒤 그 서비스를 다시 만든다(`sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d <서비스>`). 손으로 `up -d`를 쓰면 설정 해시 환경변수가 없어 다음 배포에서 그 서비스가 한 번 더 다시 만들어진다(위 "설정 파일만 바뀐 배포").
+- 서버 `.env`는 배포 사용자 소유에 권한 600이라 `ubuntu`로는 읽지도 고치지도 못한다. `sudo -u gyeongjung-deploy nano /opt/gyeongjung/.env`처럼 배포 사용자 권한으로 고친다. 컨테이너의 환경변수는 만들 때 정해지므로 `.env`를 고친 뒤 그 서비스를 다시 만든다. 이미지가 고정인 서비스(mysql, grafana, certbot-renew 등)는 `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d <서비스>`로 된다. 손으로 `up -d`를 쓰면 설정 해시 환경변수가 없어 다음 배포에서 그 서비스가 한 번 더 다시 만들어진다(위 "설정 파일만 바뀐 배포").
+- **worker와 backup은 이미지를 지정하지 않고 손으로 `up -d` 하지 않는다.** `APP_IMAGE`, `BACKUP_IMAGE`가 없으면 compose가 서버에서 빌드하고, `--no-build`를 붙여도 "No such image"로 멈춘다(로컬에서 확인, E-058). 지금 도는 이미지를 그대로 지정해서 다시 만든다:
+  ```
+  APP=$(sudo -H -u gyeongjung-deploy docker inspect -f '{{.Config.Image}}' $(sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ps -q worker))
+  BAK=$(sudo -H -u gyeongjung-deploy docker inspect -f '{{.Config.Image}}' $(sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ps -q backup))
+  sudo -H -u gyeongjung-deploy env APP_IMAGE="$APP" BACKUP_IMAGE="$BAK" docker compose -p gyeongjung up -d --no-build <서비스...>
+  ```
+  지정한 이미지 그대로 빌드 없이 다시 만들어지고 바뀐 `.env` 값이 들어간다(2026-12-17 로컬 임시 compose 프로젝트로 확인, 서버에서는 실행해 본 적 없다). worker와 backup에 의존하는 서비스는 없어서 다른 서비스는 건드리지 않는다. deploy 워크플로를 지금 도는 커밋으로 실행해도 다시 만들어지지만, 배포 직전 백업이 **기존** backup 컨테이너로 돌아서 DB 비밀번호를 바꾼 뒤에는 그 백업이 실패해 배포가 멈춘다(종료 코드 10).
 - **환경변수만 바꾸면 반영되지 않는 것이 있다**(2026-12-09 로컬에서 Grafana 13.0.2와 MySQL 8.4로 확인). 아래 DB와 Grafana가 그렇다. 순서대로 하지 않으면 `.env`만 새 값이고 실제 비밀번호는 옛 값인 어긋남이 생긴다.
 - 교체한 뒤에는 새 값이 통하는지와 옛 값이 더는 안 통하는지를 둘 다 본다.
 
@@ -362,7 +369,7 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
    ALTER USER USER() IDENTIFIED BY '<새 비밀번호>';
    ```
 2. 이어서 `.env`의 `DB_PASSWORD`를 같은 값으로 고친다.
-3. 그것을 쓰는 서비스를 다시 만든다: `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d mysql worker backup`. mysql도 환경변수 값이 바뀌어 다시 만들어지고 데이터 볼륨은 그대로이며 DB가 잠깐 멈춘다.
+3. 그것을 쓰는 서비스를 다시 만든다. 위 원칙의 `APP`, `BAK`을 구한 뒤 `sudo -H -u gyeongjung-deploy env APP_IMAGE="$APP" BACKUP_IMAGE="$BAK" docker compose -p gyeongjung up -d --no-build mysql worker backup`. mysql도 환경변수 값이 바뀌어 다시 만들어지고 데이터 볼륨은 그대로이며 DB가 잠깐 멈춘다.
 - 1번과 3번 사이에 worker의 새 DB 연결이 실패할 수 있으니 몇 분 안에 연달아 한다.
 - 확인: worker의 `/actuator/health`가 UP이고 `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T backup /ops/backup/backup.sh`가 성공한다. 옛 비밀번호로 접속이 거절되는지도 본다.
 
@@ -376,7 +383,7 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 Grafana(시작할 때 `$__env{DISCORD_WEBHOOK_URL}`), backup, certbot-renew가 컨테이너를 만들 때의 환경변수로 읽는다.
 1. Discord 채널 설정의 연동에서 새 웹훅을 만든다.
 2. `.env`의 `DISCORD_WEBHOOK_URL`을 새 주소로 고친다.
-3. `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d grafana backup certbot-renew`.
+3. 위 원칙의 `BAK`을 구한 뒤 `sudo -H -u gyeongjung-deploy env BACKUP_IMAGE="$BAK" docker compose -p gyeongjung up -d --no-build grafana backup certbot-renew`.
 4. 확인: `docs/runbook.md`의 "서버의 Grafana에 접속하고 웹훅을 시험한다"로 새 웹훅에 메시지가 도착하는지 본다.
 5. Discord에서 옛 웹훅을 삭제한다.
 - 유출이 의심되면(웹훅 주소가 있으면 누구나 그 채널에 글을 쓸 수 있다) **먼저 Discord에서 그 웹훅을 삭제**하고 새것을 연결한다. 그 사이에는 알림이 오지 않는다.
@@ -398,16 +405,23 @@ Grafana(시작할 때 `$__env{DISCORD_WEBHOOK_URL}`), backup, certbot-renew가 �
 오라클 오브젝트 스토리지의 업로드 전용 키다(위 "서버 밖 백업"). 업로드만 되므로 유출돼도 백업을 읽거나 지우지는 못하지만 저장 용량과 요청 요금이 쓰일 수 있어 의심되면 바로 지운다.
 1. 오라클 콘솔에서 같은 사용자의 새 S3 호환 키를 만든다(같은 업로드 전용 정책이 적용된 사용자).
 2. `.env`의 두 값을 새 값으로 고친다.
-3. `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d backup`.
+3. 위 원칙의 `BAK`을 구한 뒤 `sudo -H -u gyeongjung-deploy env BACKUP_IMAGE="$BAK" docker compose -p gyeongjung up -d --no-build backup`.
 4. 확인: 위 "서버 밖 백업"의 "값을 넣은 뒤 한 번 시험한다"(올리기 되고, 읽기, 덮어쓰기, 삭제는 거부되고, 로그인 없이 접근하면 404)를 한다.
 5. 오라클 콘솔에서 옛 키를 삭제한다.
 - 한 사용자가 가질 수 있는 키 개수 제한은 확인하지 못했다. 새 키를 못 만들면 옛 키를 먼저 지워야 하고 그 사이에는 서버 안 백업만 된다.
+
+### 서울 API 키 (`SEOUL_KEY`)
+worker가 실시간 소스(`seoul.source=live`, 운영 설정)일 때만 읽는다. 키가 없거나 비면 worker가 뜨지 못한다(`docs/runbook.md`의 "종료 코드 20의 원인 찾기"). 개발과 운영이 같은 키이고 하루 1,000회 한도라 로컬 `.env`에는 넣지 않는다.
+1. 서울 열린데이터광장에서 새 키를 받는다. 재발급하면 옛 키가 바로 무효가 되는지는 확인하지 않았다.
+2. `.env`의 `SEOUL_KEY`를 새 값으로 고친다.
+3. 위 원칙의 `APP`을 구한 뒤 `sudo -H -u gyeongjung-deploy env APP_IMAGE="$APP" docker compose -p gyeongjung up -d --no-build worker`.
+4. 확인: worker가 `healthy`가 된다. 키가 맞는지는 폴링(#9)이 생기기 전에는 서울을 부르지 않아 확인할 수 없다. 폴링이 생기면 확인 방법을 여기에 더한다.
 
 ### 그 밖의 시크릿
 - **클라이언트 인증서 개인 키(AOP)**: `docs/runbook.md`의 "클라이언트 인증서(Authenticated Origin Pulls)를 켜고 관리한다"의 "교체". 서버에는 개인 키가 없다.
 - **배포 SSH 키와 GitHub 비밀(`DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`)**: 위 "키 교체와 해지".
 - **배포 결과 알림 웹훅(GitHub 비밀 `DEPLOY_DISCORD_WEBHOOK_URL`)**: 디스코드에서 새 웹훅을 만들고, GitHub 비밀을 새 주소로 바꾸고, 손으로 배포해 알림이 오는지 본 뒤 옛 웹훅을 지운다. 유출이 의심되면 디스코드에서 먼저 지운다(그동안 배포 알림만 오지 않고 배포는 된다).
-- **서울/KRIC API 키**: 수집기(#7)가 연결되기 전이라 서버에 없다. 연결할 때 `.env`와 `.env.example`에 추가하고 이 절에 교체 순서를 더한다(`OpsDocsTest`가 `.env.example`의 시크릿 이름이 이 절에 없으면 실패한다).
+- **KRIC API 키**: 시간표 배치(계획 2)가 연결되기 전이라 서버에 없다. 연결할 때 `.env`와 `.env.example`에 추가하고 이 절에 교체 순서를 더한다(`OpsDocsTest`가 `.env.example`의 시크릿 이름이 이 절에 없으면 실패한다).
 - **계정**(GitHub, Cloudflare, 오라클, Discord, 도메인 업체): 비밀번호와 2단계 인증은 각 업체 화면에서 바꾼다.
 
 ## 비용 관리 (#40)

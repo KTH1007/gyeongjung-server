@@ -15,7 +15,7 @@ class OpsDocsTest {
 
     // 이름으로 시크릿을 가려낸다. 새 시크릿 변수를 .env.example에 추가하면 교체 절차가 문서에 없을 때 실패한다.
     private static final Pattern SECRET_NAME =
-            Pattern.compile("(PASSWORD|SECRET|TOKEN|WEBHOOK|ACCESS_KEY|CREDENTIALS)");
+            Pattern.compile("(PASSWORD|SECRET|TOKEN|WEBHOOK|KEY|CREDENTIALS)");
     private static final Pattern ENV_VARIABLE = Pattern.compile("^#?\\s*([A-Z][A-Z0-9_]+)=");
 
     @Test
@@ -30,7 +30,11 @@ class OpsDocsTest {
         // then
         // 변수를 하나도 못 찾았으면 아래 비교가 아무것도 보지 않은 것이다.
         assertThat(secrets)
-                .contains("DB_PASSWORD", "DISCORD_WEBHOOK_URL", "CLOUDFLARE_CREDENTIALS_FILE");
+                .contains(
+                        "DB_PASSWORD",
+                        "DISCORD_WEBHOOK_URL",
+                        "CLOUDFLARE_CREDENTIALS_FILE",
+                        "SEOUL_KEY");
         assertThat(missing).as("교체 절차가 없는 시크릿").isEmpty();
     }
 
@@ -118,6 +122,30 @@ class OpsDocsTest {
                 .doesNotContain("죽었으면 `docker compose up -d <서비스>`")
                 .doesNotContain("죽었으면 `docker compose up -d backup`")
                 .contains("docker compose start");
+    }
+
+    @Test
+    void 시크릿_교체는_worker와_backup을_이미지를_지정하지_않고_손으로_up_d_하지_않는다() throws IOException {
+        // when
+        String section = section("docs/deploy.md", "## 시크릿 교체");
+
+        // then
+        // APP_IMAGE, BACKUP_IMAGE 없이 up -d 하면 서버에서 빌드하거나 No such image로 멈춘다(로컬에서 확인).
+        assertThat(section)
+                .doesNotContain("up -d mysql worker backup`")
+                .doesNotContain("up -d grafana backup certbot-renew`")
+                .doesNotContain("up -d backup`")
+                .contains("--no-build");
+    }
+
+    @Test
+    void 배포_실패_절은_서울_키가_비어_기동에_실패했을_때를_말한다() throws IOException {
+        // when
+        String section = subsection("docs/runbook.md", "### 종료 코드 20의 원인 찾기");
+
+        // then
+        // 실제 기동 실패 문구에 나오는 속성 이름으로 찾게 한다(이유 문구는 언어 설정에 따라 다르다).
+        assertThat(section).contains("seoul.api.key").contains("SEOUL_KEY");
     }
 
     @Test
