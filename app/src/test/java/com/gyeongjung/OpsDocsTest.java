@@ -149,6 +149,19 @@ class OpsDocsTest {
     }
 
     @Test
+    void env_값_확인은_빈_따옴표를_값으로_세지_않고_빈_입력은_덧붙이지_않는다() throws IOException {
+        // when
+        String section = section("docs/deploy.md", "## 시크릿 교체");
+
+        // then
+        // 작은따옴표로 감싸면 빈 값도 '' 두 글자라서 ^이름=. 로는 빈 값을 못 가린다(로컬에서 확인).
+        assertThat(section)
+                .contains("grep -c \"^<이름>='..*'\"")
+                .contains("[ -n \"$V\" ]")
+                .doesNotContain("grep -c '^<이름>=.'");
+    }
+
+    @Test
     void 이미지를_구하는_명령은_정지한_컨테이너도_찾는다() throws IOException {
         // when
         String deploy = Files.readString(RepositoryFiles.root().resolve("docs/deploy.md"));

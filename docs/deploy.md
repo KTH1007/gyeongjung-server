@@ -355,10 +355,10 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
   ```
   sudo -H -u gyeongjung-deploy grep -c '^<이름>=' /opt/gyeongjung/.env
   read -rsp '값: ' V; echo
-  printf "<이름>='%s'\n" "$V" | sudo -u gyeongjung-deploy tee -a /opt/gyeongjung/.env > /dev/null; unset V
-  sudo -H -u gyeongjung-deploy grep -c '^<이름>=.' /opt/gyeongjung/.env
+  [ -n "$V" ] && printf "<이름>='%s'\n" "$V" | sudo -u gyeongjung-deploy tee -a /opt/gyeongjung/.env > /dev/null; unset V
+  sudo -H -u gyeongjung-deploy grep -c "^<이름>='..*'" /opt/gyeongjung/.env
   ```
-  첫 줄은 그 이름의 줄 수, 마지막 줄은 값이 든 줄 수이고 값은 출력되지 않는다. **값은 작은따옴표로 감싼다.** 따옴표가 없거나 큰따옴표면 compose가 값의 `$`를 변수로 바꿔서 `Alpha$X`가 `Alpha`로 잘린다(로컬에서 확인). 값 안에 `'`가 있으면 `\'`로 쓴다(로컬에서 `'it\'s'`가 `it's`로 읽힘). 백슬래시가 든 값의 처리는 확인하지 않았다. **`tee`의 `-a`가 빠지면 파일 전체를 덮어쓴다.** `tee -a`는 기존 파일에 덧붙여서 소유자와 권한(600)이 그대로다. 이미 있는 이름에 덧붙이면 같은 이름이 두 줄이 되는데, 로컬 compose 5.1.1에서는 마지막 줄이 쓰였다(2026-12-17 확인, 서버의 compose 버전으로는 확인하지 않았다). 그래서 값을 바꿀 때도 덧붙이면 되지만, 줄이 쌓이면 헷갈리므로 첫 줄의 결과가 1이 넘으면 정리한다(정리 방법은 아직 서버에서 정하지 않았다).
+  첫 줄은 그 이름의 줄 수, 마지막 줄은 따옴표 안에 값이 든 줄 수이고 값은 출력되지 않는다. 입력이 비었으면(붙여넣기 실패 등) `[ -n "$V" ]`가 덧붙이기를 막는다. 마지막 줄을 `^<이름>=.`로 세면 빈 값도 `''` 두 글자라서 1이 나오므로 따옴표 안을 본다. **값은 작은따옴표로 감싼다.** 따옴표가 없거나 큰따옴표면 compose가 값의 `$`를 변수로 바꿔서 `Alpha$X`가 `Alpha`로 잘린다(로컬에서 확인). 값 안에 `'`가 있으면 `\'`로 쓴다(로컬에서 `'it\'s'`가 `it's`로 읽힘). 백슬래시가 든 값의 처리는 확인하지 않았다. **`tee`의 `-a`가 빠지면 파일 전체를 덮어쓴다.** `tee -a`는 기존 파일에 덧붙여서 소유자와 권한(600)이 그대로다. 이미 있는 이름에 덧붙이면 같은 이름이 두 줄이 되는데, 로컬 compose 5.1.1에서는 마지막 줄이 쓰였다(2026-12-17 확인, 서버의 compose 버전으로는 확인하지 않았다). 그래서 값을 바꿀 때도 덧붙이면 되지만, 줄이 쌓이면 헷갈리므로 첫 줄의 결과가 1이 넘으면 정리한다(정리 방법은 아직 서버에서 정하지 않았다).
 - **worker와 backup은 이미지를 지정하지 않고 손으로 `up -d` 하지 않는다.** `APP_IMAGE`, `BACKUP_IMAGE`가 없으면 compose가 서버에서 빌드하고, `--no-build`를 붙여도 "No such image"로 멈춘다(로컬에서 확인, E-058). 지금 도는 이미지를 그대로 지정해서 다시 만든다:
   ```
   APP=$(sudo -H -u gyeongjung-deploy docker inspect -f '{{.Config.Image}}' $(sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ps -a -q worker))
