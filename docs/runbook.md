@@ -27,13 +27,13 @@
 
 ### worker 프로세스 재시작 (`process-restarted`)
 - **의미**: 최근 10분 안에 worker가 다시 시작했다(배포 또는 크래시).
-- **먼저 볼 것**: `docker inspect -f '{{.Name}} OOMKilled={{.State.OOMKilled}} 재시작={{.RestartCount}}' $(docker compose ps -q worker)`, `docker compose logs --tail 200 worker`. 직전에 배포했다면 정상이다.
+- **먼저 볼 것**: `docker inspect -f '{{.Name}} OOMKilled={{.State.OOMKilled}} 재시작={{.RestartCount}}' $(docker compose ps -a -q worker)`, `docker compose logs --tail 200 worker`. 직전에 배포했다면 정상이다.
 - **조치**: `OOMKilled=true`면 메모리 한도 문제이고, 예외 로그가 있으면 앱 버그다. 같은 알림이 반복되면 원인을 조사한다.
 
 ### 타깃 다운 (`target-down`, 2분 지속)
 - **의미**: Prometheus가 알림의 `job` 대상에서 지표를 못 가져온다. `job`이 `mysql-probe`, `nginx-probe`, `tls-expiry`, `edge-tls-expiry`이면 MySQL이나 nginx가 아니라 이들을 대신 확인하는 `blackbox`가 멈춘 것이고, 그동안은 MySQL과 nginx가 멈춰도 알림이 오지 않는다.
 - **먼저 볼 것**: 대시보드의 "타깃 상태", `docker compose ps`, `docker compose logs --tail 100 <서비스>`
-- **조치**: 죽었으면 `docker compose start <서비스>`로 기존 컨테이너를 같은 이미지 그대로 다시 켠다. worker라면 DB가 살아 있는지도 본다. 컨테이너가 없어졌으면, 이미지가 고정인 서비스(prometheus, blackbox 등)는 `docker compose up -d <서비스>`로 되지만 worker와 backup은 손으로 `up -d` 하지 않고 deploy 워크플로를 **지금 도는 커밋**을 `tag`에 넣어 실행한다. `APP_IMAGE`와 `BACKUP_IMAGE`가 없으면 compose가 서버에서 이미지를 빌드해 컨테이너를 바꾼다(아래 "설정 변경이 장애를 냈을 때"와 같은 이유, 로컬에서 확인).
+- **조치**: 죽었으면 `docker compose start <서비스>`로 기존 컨테이너를 같은 이미지 그대로 다시 켠다. worker라면 DB가 살아 있는지도 본다. 컨테이너가 없어졌으면, 이미지가 고정인 서비스(prometheus, blackbox 등)는 `docker compose up -d <서비스>`로 되지만 worker와 backup은 이미지를 지정하지 않고 손으로 `up -d` 하지 않는다. `APP_IMAGE`와 `BACKUP_IMAGE`가 없으면 compose가 서버에서 이미지를 빌드해 컨테이너를 바꾼다(아래 "설정 변경이 장애를 냈을 때"와 같은 이유, 로컬에서 확인). worker가 없어졌으면 deploy 워크플로를 **지금 도는 커밋**을 `tag`에 넣어 실행한다. **backup이 없어졌으면 deploy 워크플로로는 안 된다.** 배포 직전 백업이 backup 컨테이너 안에서 돌아서(`ops/deploy.sh`) 종료 코드 10으로 멈춘다. 아래 "백업이 12시간 넘게 성공하지 않음"의 명령으로 다시 만든다.
 
 ### MySQL 멈춤 (`mysql-down`, 2분 지속)
 - **의미**: blackbox가 `mysql:3306`에 2분 넘게 연결하지 못했다. 앱이 DB를 쓸 수 없다. 메시지는 멈춘 뒤 3~4분에 온다(수집 15초, 평가 1분, 메시지 묶음 대기 30초가 더해진다. 로컬 측정 약 3분 30초). **연결은 받지만 쿼리에 답하지 못하는 상태는 이 알림이 못 잡는다**(멈춰 세운 MySQL에도 포트 연결은 성공하는 것을 로컬에서 확인했다). 그때는 커넥션 풀 알림과 worker 로그로 본다.
@@ -71,7 +71,14 @@
 ### 백업이 12시간 넘게 성공하지 않음 (`backup-stale`, 5분 지속)
 - **의미**: 마지막 성공한 백업이 12시간을 넘었거나(정기 백업이 두 번 연속 실패), 지표가 아예 없다(backup 컨테이너가 죽었거나 한 번도 안 돌았다). 요약 문구가 둘을 구분한다. 새 환경(지표 볼륨이 비어 있음)에서 첫 백업이 스키마가 생기기 전에 건너뛰어지면 5분 뒤 "지표 없음"으로 울리는 것이 정상이고, worker가 건강해진 뒤 수동 백업으로 해소한다.
 - **먼저 볼 것**: `docker compose ps backup`, `docker compose logs --tail 100 backup`, `docker compose exec backup ls -lt /backups`
-- **조치**: 컨테이너가 죽었으면 `docker compose start backup`(없어졌으면 위 "타깃 다운"처럼 deploy 워크플로). 로그의 원인(DB 비밀번호, 디스크 가득, mysql 다운)을 고친 뒤 `docker compose exec backup /ops/backup/backup.sh`로 수동 백업한다. 성공하면 알림이 몇 분 안에 해소된다.
+- **조치**: 컨테이너가 죽었으면 `docker compose start backup`. 없어졌으면 deploy 워크플로로는 안 된다(배포 직전 백업이 backup 컨테이너 안에서 돌아 종료 코드 10으로 멈춘다). worker 이미지와 같은 커밋의 backup 이미지로 다시 만든다(배포가 둘을 같은 태그로 올린다, `ops/deploy.sh`):
+  ```
+  APP=$(sudo -H -u gyeongjung-deploy docker inspect -f '{{.Config.Image}}' $(sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ps -a -q worker))
+  BAK=${APP/gyeongjung-server:/gyeongjung-backup:}
+  echo "$APP $BAK"
+  sudo -H -u gyeongjung-deploy env BACKUP_IMAGE="$BAK" docker compose -p gyeongjung up -d --no-build backup
+  ```
+  `echo`가 `ghcr.io/…/gyeongjung-backup:<커밋>` 꼴이 아니면 진행하지 않는다. 이미지가 서버에 없으면 compose가 받아 온다(빌드는 하지 않는다, 로컬에서 확인). 서버에서는 실행해 본 적 없다. 로그의 원인(DB 비밀번호, 디스크 가득, mysql 다운)을 고친 뒤 `docker compose exec backup /ops/backup/backup.sh`로 수동 백업한다. 성공하면 알림이 몇 분 안에 해소된다.
 - backup 로그에 `시간 상한`이 있으면 백업이 정한 시간(`BACKUP_TIMEOUT_SECONDS`, 기본 1800초) 안에 끝나지 않아 중단된 것이다. `mysqldump`가 멈췄는지(DB 상태)와 서버 밖 복사가 멈췄는지(네트워크, 버킷)를 본다. 중단돼도 다음 일정에 다시 시도하므로 이 알림은 그것도 계속 실패할 때 울린다.
 
 ### 디스코드 메시지 `[환경] 백업 실패: …`
@@ -157,7 +164,7 @@
 1. **원인 커밋을 찾는다.** `git log --oneline -- ops/ docker-compose.yml`로 설정을 바꾼 마지막 커밋을 본다. 배포 스모크는 nginx 외의 설정 효과를 보지 않아서 배포는 성공으로 끝나고, 알림(nginx 멈춤 2분, UptimeRobot 5분, 인증서 감시의 지표 없음 10분. 설정을 읽어 정리한 값이다)이나 사람이 먼저 알아챈다.
 2. **되돌린다.** 로컬에서 `git revert <커밋>`으로 되돌리는 PR을 만들어 main에 머지한다. 설정만 되돌리는 PR이라 빠르고, CI가 `nginx -t`까지 확인한다(`docs/deploy.md`의 "설정 오류를 배포 전에 막는 방법").
 3. **배포한다.** 자동 배포가 켜져 있으면 머지 뒤 CI가 끝나면 저절로 배포된다. 꺼져 있으면 deploy 워크플로를 `tag`를 비워 실행한다(main을 빌드해 배포한다). 서버 저장소를 손으로 `git pull`할 필요는 없다. **`tag`에 지금 도는 커밋을 넣지 않는다.** 배포가 서버 파일을 그 커밋으로 맞추므로 잘못된 설정이 그대로 남는다. 빌드를 기다릴 수 없을 만큼 급하면 `tag`에 **원인 커밋 바로 앞의 커밋**을 넣는다. 이미지와 설정이 함께 그 커밋으로 돌아간다(ghcr에 그 커밋의 이미지가 있어야 한다).
-4. **그 서비스가 다시 만들어졌는지 확인한다.** `docker compose -p gyeongjung ps <서비스>`의 가동 시간이 방금이어야 한다. 되돌린 설정을 마운트한 서비스만 다시 만들어지고 나머지는 그대로다. 도는 버전은 `docker compose -p gyeongjung ps -q worker`로 컨테이너를 찾고 `docker inspect -f '{{.Config.Image}}' <컨테이너> | sed 's/.*://'`로 본다(이미지 이름 전체에서 마지막 `:` 뒤의 커밋 해시만 잘라 낸다). 서버 파일의 커밋은 `sudo -H -u gyeongjung-deploy git rev-parse HEAD`다. nginx가 원인이었다면 `healthy`인지(포트 80의 `/healthz`를 본다)와 접근 로그의 상태 코드가 정상으로 돌아왔는지 본다.
+4. **그 서비스가 다시 만들어졌는지 확인한다.** `docker compose -p gyeongjung ps <서비스>`의 가동 시간이 방금이어야 한다. 되돌린 설정을 마운트한 서비스만 다시 만들어지고 나머지는 그대로다. 도는 버전은 `docker compose -p gyeongjung ps -a -q worker`로 컨테이너를 찾고 `docker inspect -f '{{.Config.Image}}' <컨테이너> | sed 's/.*://'`로 본다(이미지 이름 전체에서 마지막 `:` 뒤의 커밋 해시만 잘라 낸다). 서버 파일의 커밋은 `sudo -H -u gyeongjung-deploy git rev-parse HEAD`다. nginx가 원인이었다면 `healthy`인지(포트 80의 `/healthz`를 본다)와 접근 로그의 상태 코드가 정상으로 돌아왔는지 본다.
 
 - **AOP 설정이 원인이면** 위 순서보다 빠른 방법이 있다: 서버 `.env`에 `AOP_VERIFY=off`를 적고 nginx만 다시 만든다(위 "인증서와 Cloudflare 변경 절차"의 "문제가 생기면 끈다").
 - **`.env` 값이 원인이면 git으로 되돌릴 수 없다.** `.env`는 저장소에 없다. 배포 사용자 권한으로 이전 값으로 고친 뒤 deploy 워크플로를 **지금 도는 커밋**을 `tag`에 넣어 실행한다(설정 파일은 그대로이고 `.env`만 다시 읽힌다). 환경변수가 바뀐 서비스만 다시 만들어진다(compose의 일반 동작이고 로컬에서 확인했다. 이 서버에서 `.env`만 바꾸고 배포한 적은 없다). worker와 backup을 손으로 `docker compose up -d`로 올리지 않는다: `APP_IMAGE`와 `BACKUP_IMAGE`가 없으면 compose가 기본 이름(`gyeongjung-server`)의 이미지를 찾다가 서버에서 빌드를 시도할 수 있다(`deploy.sh`가 이미지를 정해 `--no-build`로 올리는 이유). 이미지가 고정인 nginx(`AOP_VERIFY`)만 위 "문제가 생기면 끈다"처럼 손으로 다시 만든다. 이전 값을 적어 두는 방침은 아직 없다.

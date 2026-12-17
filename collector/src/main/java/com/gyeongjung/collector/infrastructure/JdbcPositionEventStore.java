@@ -78,7 +78,7 @@ public class JdbcPositionEventStore implements PositionEventStore {
                         args.toArray()));
     }
 
-    // 중복 위반만 건너뛴다. 그 밖의 오류는 그대로 올린다.
+    // 길이 초과 같은 다른 오류까지 삼키면 위치가 조용히 빠지므로, 중복 위반만 건너뛴다.
     private boolean insert(PositionEvent event, Instant polledAt) {
         try {
             jdbc.update(
