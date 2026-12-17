@@ -355,16 +355,18 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
   ```
   sudo -H -u gyeongjung-deploy grep -c '^<이름>=' /opt/gyeongjung/.env
   read -rsp '값: ' V; echo
-  printf '<이름>=%s\n' "$V" | sudo -u gyeongjung-deploy tee -a /opt/gyeongjung/.env > /dev/null; unset V
+  printf "<이름>='%s'\n" "$V" | sudo -u gyeongjung-deploy tee -a /opt/gyeongjung/.env > /dev/null; unset V
   sudo -H -u gyeongjung-deploy grep -c '^<이름>=.' /opt/gyeongjung/.env
   ```
-  첫 줄은 그 이름의 줄 수, 마지막 줄은 값이 든 줄 수이고 값은 출력되지 않는다. **`tee`의 `-a`가 빠지면 파일 전체를 덮어쓴다.** `tee -a`는 기존 파일에 덧붙여서 소유자와 권한(600)이 그대로다. 이미 있는 이름에 덧붙이면 같은 이름이 두 줄이 되는데, 로컬 compose 5.1.1에서는 마지막 줄이 쓰였다(2026-12-17 확인, 서버의 compose 버전으로는 확인하지 않았다). 그래서 값을 바꿀 때도 덧붙이면 되지만, 줄이 쌓이면 헷갈리므로 첫 줄의 결과가 1이 넘으면 정리한다(정리 방법은 아직 서버에서 정하지 않았다).
+  첫 줄은 그 이름의 줄 수, 마지막 줄은 값이 든 줄 수이고 값은 출력되지 않는다. **값은 작은따옴표로 감싼다.** 따옴표가 없거나 큰따옴표면 compose가 값의 `$`를 변수로 바꿔서 `Alpha$X`가 `Alpha`로 잘린다(로컬에서 확인). 값 안에 `'`가 있으면 `\'`로 쓴다(로컬에서 `'it\'s'`가 `it's`로 읽힘). 백슬래시가 든 값의 처리는 확인하지 않았다. **`tee`의 `-a`가 빠지면 파일 전체를 덮어쓴다.** `tee -a`는 기존 파일에 덧붙여서 소유자와 권한(600)이 그대로다. 이미 있는 이름에 덧붙이면 같은 이름이 두 줄이 되는데, 로컬 compose 5.1.1에서는 마지막 줄이 쓰였다(2026-12-17 확인, 서버의 compose 버전으로는 확인하지 않았다). 그래서 값을 바꿀 때도 덧붙이면 되지만, 줄이 쌓이면 헷갈리므로 첫 줄의 결과가 1이 넘으면 정리한다(정리 방법은 아직 서버에서 정하지 않았다).
 - **worker와 backup은 이미지를 지정하지 않고 손으로 `up -d` 하지 않는다.** `APP_IMAGE`, `BACKUP_IMAGE`가 없으면 compose가 서버에서 빌드하고, `--no-build`를 붙여도 "No such image"로 멈춘다(로컬에서 확인, E-058). 지금 도는 이미지를 그대로 지정해서 다시 만든다:
   ```
-  APP=$(sudo -H -u gyeongjung-deploy docker inspect -f '{{.Config.Image}}' $(sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ps -q worker))
-  BAK=$(sudo -H -u gyeongjung-deploy docker inspect -f '{{.Config.Image}}' $(sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ps -q backup))
+  APP=$(sudo -H -u gyeongjung-deploy docker inspect -f '{{.Config.Image}}' $(sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ps -a -q worker))
+  BAK=$(sudo -H -u gyeongjung-deploy docker inspect -f '{{.Config.Image}}' $(sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ps -a -q backup))
+  echo "$APP $BAK"
   sudo -H -u gyeongjung-deploy env APP_IMAGE="$APP" BACKUP_IMAGE="$BAK" docker compose -p gyeongjung up -d --no-build <서비스...>
   ```
+  `echo`가 둘 다 `ghcr.io/…:<커밋>` 꼴로 보여야 다음 줄로 간다. 비어 있으면 그 컨테이너가 없는 것이고, 그대로 진행하면 기본 이미지 이름으로 가서 실패한다. `ps`에 `-a`를 붙여야 멈춘 컨테이너도 찾는다(로컬에서 확인). backup이 없어졌으면 `docs/runbook.md`의 "백업이 12시간 넘게 성공하지 않음"처럼 worker 이미지의 태그로 정한다.
   지정한 이미지 그대로 빌드 없이 다시 만들어지고 바뀐 `.env` 값이 들어간다(2026-12-17 로컬 임시 compose 프로젝트로 확인, 서버에서는 실행해 본 적 없다). worker와 backup에 의존하는 서비스는 없어서 다른 서비스는 건드리지 않는다. deploy 워크플로를 지금 도는 커밋으로 실행해도 다시 만들어지지만, 배포 직전 백업이 **기존** backup 컨테이너로 돌아서 DB 비밀번호를 바꾼 뒤에는 그 백업이 실패해 배포가 멈춘다(종료 코드 10).
 - **환경변수만 바꾸면 반영되지 않는 것이 있다**(2026-12-09 로컬에서 Grafana 13.0.2와 MySQL 8.4로 확인). 아래 DB와 Grafana가 그렇다. 순서대로 하지 않으면 `.env`만 새 값이고 실제 비밀번호는 옛 값인 어긋남이 생긴다.
 - 교체한 뒤에는 새 값이 통하는지와 옛 값이 더는 안 통하는지를 둘 다 본다.

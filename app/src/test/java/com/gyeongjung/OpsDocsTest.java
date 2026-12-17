@@ -139,6 +139,40 @@ class OpsDocsTest {
     }
 
     @Test
+    void env_값을_넣는_명령은_작은따옴표로_감싸_달러를_그대로_둔다() throws IOException {
+        // when
+        String section = section("docs/deploy.md", "## 시크릿 교체");
+
+        // then
+        // 따옴표가 없으면 compose가 값의 $를 변수로 바꿔 Alpha$X가 Alpha로 잘린다(로컬에서 확인).
+        assertThat(section).contains("='%s'").doesNotContain("printf '<이름>=%s");
+    }
+
+    @Test
+    void 이미지를_구하는_명령은_정지한_컨테이너도_찾는다() throws IOException {
+        // when
+        String deploy = Files.readString(RepositoryFiles.root().resolve("docs/deploy.md"));
+        String runbook = Files.readString(RepositoryFiles.root().resolve("docs/runbook.md"));
+
+        // then
+        // ps -q는 실행 중인 컨테이너만 돌려줘서, 멈춘 worker나 backup이면 이미지가 빈 값이 된다(로컬에서 확인).
+        assertThat(deploy + runbook)
+                .doesNotContain("ps -q worker")
+                .doesNotContain("ps -q backup")
+                .contains("ps -a -q worker");
+    }
+
+    @Test
+    void backup_컨테이너가_없으면_deploy_워크플로가_아니라_worker_태그로_다시_만든다() throws IOException {
+        // when
+        String section = section("docs/runbook.md", "## 알림별 대응");
+
+        // then
+        // 배포 직전 백업이 backup 컨테이너 안에서 돌아서, backup이 없으면 배포가 종료 코드 10으로 멈춘다(ops/deploy.sh).
+        assertThat(section).contains("gyeongjung-backup:").contains("up -d --no-build backup");
+    }
+
+    @Test
     void 배포_실패_절은_서울_키가_비어_기동에_실패했을_때를_말한다() throws IOException {
         // when
         String section = subsection("docs/runbook.md", "### 종료 코드 20의 원인 찾기");

@@ -25,7 +25,7 @@ reviews:
       instructions: |
         - 이미 적용된 마이그레이션을 수정하면 지적한다. 새 버전 파일로 추가해야 한다.
         - 다른 모듈이 소유한 테이블에 FK를 걸면 지적한다. 모듈 간 참조는 public_id로 한다.
-        - PK는 BIGINT AUTO_INCREMENT이고, 외부에 노출되는 행은 별도의 UUID public_id(BINARY(16), unique)를 가져야 한다.
+        - PK는 BIGINT AUTO_INCREMENT이고, 외부에 노출되는 행은 별도의 UUID public_id(BINARY(16), unique)를 가져야 한다. 구조를 프레임워크가 정하는 테이블(flyway_schema_history, event_publication)은 이 규칙의 예외다(SchemaConventionIT의 FRAMEWORK_TABLES).
     - path: ".github/workflows/**"
       instructions: |
         - permissions가 최소 권한인지 확인한다.
