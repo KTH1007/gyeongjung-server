@@ -219,7 +219,7 @@ main에 머지하면 사람이 누르지 않아도 배포된다. 2026-12-15에 �
 - **사람이 누르는 배포는 항상 배포한다**(롤백 포함). `tag`에 옛 커밋을 넣으면 이미지와 함께 서버 파일도 그 커밋으로 돌아간다. 단, 자동 갱신이 생기기 전(이 기능이 들어간 커밋보다 앞)의 커밋은 서버 파일을 그대로 두고 이미지만 바꾼다. 파일까지 되돌리면 서버의 배포 스크립트가 이 기능이 없던 때로 돌아가서 다음 자동 배포가 막힌다.
 - **결과 알림**(`ops/notify-deploy.sh`, GitHub 비밀 `DEPLOY_DISCORD_WEBHOOK_URL`): 성공, 롤백(20), 수동 조치 필요(30), 배포 뒤 점검 실패(13), 사전 점검 거부(12), 결과 확인 불가(255), 게이트와 빌드 실패를 보낸다. 사람이 누른 배포도 알린다. 비밀이 없으면 보내지 않는다. CI 자체가 실패하면 배포 워크플로가 돌지 않으니 그 실패는 GitHub의 CI 알림으로 본다.
 - **서버 파일 맞추기**(`ops/sync-repo.sh`): GitHub에서 main을 받아 배포할 커밋이 main에 머지된 것인지 확인하고 `git checkout`한다. `.env`처럼 git이 모르는 파일은 건드리지 않는다. 서버에서 손으로 고친 추적 파일이 있으면 덮어쓰지 않고 멈춘다(10). 이미 아는 커밋이면 GitHub에 닿지 못해도 그 커밋으로 맞춘다(롤백용). 강제 명령의 `umask 077`을 물려받으면 새 파일이 600으로 생겨 다른 사용자로 도는 컨테이너(Prometheus, Grafana)가 설정을 못 읽으므로 `umask 022`로 바꿔서 쓴다.
-- **서버 `.env`는 배포가 옮기지 않는다.** git이 모르는 파일(`.gitignore`)이라 서버 파일을 맞출 때 그대로 남고, 새 값도 들어가지 않는다. 그래서 **새 환경변수가 필요한 변경은 머지 전에 서버 `.env`에 먼저 넣는다**(`sudo -u gyeongjung-deploy nano /opt/gyeongjung/.env`). 같은 PR에서 `.env.example`에 이름과 설명을 더한다. 순서를 거꾸로 하면 필수 변수(compose의 `${이름:?...}`)는 compose가 설정을 읽지 못해 배포가 아무것도 바꾸지 않고 10으로 멈추고, 기본값이 있는 변수는 기본값으로 배포된다. 사전 점검은 `.env`가 있는지, 권한이 600인지, 시험용 오버레이가 섞이지 않았는지만 보고 새 변수가 있는지는 보지 않는다. 비밀값을 GitHub에서 서버로 보내지 않는 이유는 배포 키가 정해진 명령만 실행하게 막혀 있고, 서버 전용 비밀이 GitHub에도 놓이면 유출될 곳이 늘기 때문이다.
+- **서버 `.env`는 배포가 옮기지 않는다.** git이 모르는 파일(`.gitignore`)이라 서버 파일을 맞출 때 그대로 남고, 새 값도 들어가지 않는다. 그래서 **새 환경변수가 필요한 변경은 머지 전에 서버 `.env`에 먼저 넣는다**(아래 "시크릿 교체"의 "`.env`에 값을 넣는 방법"). 같은 PR에서 `.env.example`에 이름과 설명을 더한다. 순서를 거꾸로 하면 필수 변수(compose의 `${이름:?...}`)는 compose가 설정을 읽지 못해 배포가 아무것도 바꾸지 않고 10으로 멈추고, 기본값이 있는 변수는 기본값으로 배포된다. 사전 점검은 `.env`가 있는지, 권한이 600인지, 시험용 오버레이가 섞이지 않았는지만 보고 새 변수가 있는지는 보지 않는다. 비밀값을 GitHub에서 서버로 보내지 않는 이유는 배포 키가 정해진 명령만 실행하게 막혀 있고, 서버 전용 비밀이 GitHub에도 놓이면 유출될 곳이 늘기 때문이다.
 - **끄는 법**: 저장소 Settings → Secrets and variables → Actions → Variables에서 `AUTO_DEPLOY`를 `false`로 바꾸거나 지운다. 다음 머지부터 배포하지 않는다(이미 돌고 있는 배포는 끝까지 간다). 손으로 하는 배포와 롤백은 그대로 된다.
 - **한계**
   - DB 마이그레이션은 되돌리지 않는다. 롤백은 이미지와 설정 파일만 되돌린다. 마이그레이션은 expand-contract로 옛 버전과 함께 돌 수 있게 쓰고(`MigrationCompatibilityTest`), 비호환이면 `docs/runbook.md`의 복구 절차로 백업을 복원한다.
@@ -350,7 +350,15 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 
 **원칙**
 - **새것을 먼저 만들고 확인한 뒤 옛것을 지운다.** 반대로 하면 그 사이에 서비스나 알림이 끊긴다. 유출이 확실하면 예외로 옛것을 먼저 무효화하고 공백을 감수한다.
-- 서버 `.env`는 배포 사용자 소유에 권한 600이라 `ubuntu`로는 읽지도 고치지도 못한다. `sudo -u gyeongjung-deploy nano /opt/gyeongjung/.env`처럼 배포 사용자 권한으로 고친다. 컨테이너의 환경변수는 만들 때 정해지므로 `.env`를 고친 뒤 그 서비스를 다시 만든다. 이미지가 고정인 서비스(mysql, grafana, certbot-renew 등)는 `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d <서비스>`로 된다. 손으로 `up -d`를 쓰면 설정 해시 환경변수가 없어 다음 배포에서 그 서비스가 한 번 더 다시 만들어진다(위 "설정 파일만 바뀐 배포").
+- 서버 `.env`는 배포 사용자 소유에 권한 600이라 `ubuntu`로는 읽지도 고치지도 못한다. 배포 사용자 권한으로 고친다(바로 아래 "`.env`에 값을 넣는 방법"). 컨테이너의 환경변수는 만들 때 정해지므로 `.env`를 고친 뒤 그 서비스를 다시 만든다. 이미지가 고정인 서비스(mysql, grafana, certbot-renew 등)는 `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung up -d <서비스>`로 된다. 손으로 `up -d`를 쓰면 설정 해시 환경변수가 없어 다음 배포에서 그 서비스가 한 번 더 다시 만들어진다(위 "설정 파일만 바뀐 배포").
+- **`.env`에 값을 넣는 방법**: 서버에는 `nano`가 없다(2026-12-17 확인). 값이 화면과 명령 기록에 남지 않게 입력받아 파일 끝에 덧붙인다(같은 날 서버에서 `SEOUL_KEY`를 이렇게 넣었다):
+  ```
+  sudo -H -u gyeongjung-deploy grep -c '^<이름>=' /opt/gyeongjung/.env
+  read -rsp '값: ' V; echo
+  printf '<이름>=%s\n' "$V" | sudo -u gyeongjung-deploy tee -a /opt/gyeongjung/.env > /dev/null; unset V
+  sudo -H -u gyeongjung-deploy grep -c '^<이름>=.' /opt/gyeongjung/.env
+  ```
+  첫 줄은 그 이름의 줄 수, 마지막 줄은 값이 든 줄 수이고 값은 출력되지 않는다. **`tee`의 `-a`가 빠지면 파일 전체를 덮어쓴다.** `tee -a`는 기존 파일에 덧붙여서 소유자와 권한(600)이 그대로다. 이미 있는 이름에 덧붙이면 같은 이름이 두 줄이 되는데, 로컬 compose 5.1.1에서는 마지막 줄이 쓰였다(2026-12-17 확인, 서버의 compose 버전으로는 확인하지 않았다). 그래서 값을 바꿀 때도 덧붙이면 되지만, 줄이 쌓이면 헷갈리므로 첫 줄의 결과가 1이 넘으면 정리한다(정리 방법은 아직 서버에서 정하지 않았다).
 - **worker와 backup은 이미지를 지정하지 않고 손으로 `up -d` 하지 않는다.** `APP_IMAGE`, `BACKUP_IMAGE`가 없으면 compose가 서버에서 빌드하고, `--no-build`를 붙여도 "No such image"로 멈춘다(로컬에서 확인, E-058). 지금 도는 이미지를 그대로 지정해서 다시 만든다:
   ```
   APP=$(sudo -H -u gyeongjung-deploy docker inspect -f '{{.Config.Image}}' $(sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ps -q worker))
@@ -413,7 +421,7 @@ Grafana(시작할 때 `$__env{DISCORD_WEBHOOK_URL}`), backup, certbot-renew가 �
 ### 서울 API 키 (`SEOUL_KEY`)
 worker가 실시간 소스(`seoul.source=live`, 운영 설정)일 때만 읽는다. 키가 없거나 비면 worker가 뜨지 못한다(`docs/runbook.md`의 "종료 코드 20의 원인 찾기"). 개발과 운영이 같은 키이고 하루 1,000회 한도라 로컬 `.env`에는 넣지 않는다.
 1. 서울 열린데이터광장에서 새 키를 받는다. 재발급하면 옛 키가 바로 무효가 되는지는 확인하지 않았다.
-2. `.env`의 `SEOUL_KEY`를 새 값으로 고친다.
+2. `.env`의 `SEOUL_KEY`를 새 값으로 고친다(위 "`.env`에 값을 넣는 방법"으로 덧붙이면 마지막 줄이 쓰인다).
 3. 위 원칙의 `APP`을 구한 뒤 `sudo -H -u gyeongjung-deploy env APP_IMAGE="$APP" docker compose -p gyeongjung up -d --no-build worker`.
 4. 확인: worker가 `healthy`가 된다. 키가 맞는지는 폴링(#9)이 생기기 전에는 서울을 부르지 않아 확인할 수 없다. 폴링이 생기면 확인 방법을 여기에 더한다.
 
