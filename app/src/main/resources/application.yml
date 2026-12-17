@@ -42,7 +42,7 @@ spring:
     name: gyeongjung-server
   modulith:
     events:
-      # 성공한 발행 기록은 쓸 데가 없고(원본은 raw_position_event) 폴링마다 쌓여서 지운다. 실패한 것은 남아 다시 보낸다.
+      # 성공한 발행 기록은 쓸 데가 없고(원본은 raw_position_event) 폴링마다 쌓여서 지운다. 실패한 것은 FAILED로 남는다.
       completion-mode: delete
   lifecycle:
     timeout-per-shutdown-phase: 30s
