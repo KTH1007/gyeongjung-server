@@ -60,6 +60,10 @@ spring:
         persistence:
           query:
             timeout: ${DB_QUERY_TIMEOUT_MS:30000}
+  jdbc:
+    template:
+      # 수집 저장(JdbcPositionEventStore)은 JdbcTemplate라 위의 JPA 쿼리 타임아웃이 걸리지 않아서 같은 값을 준다.
+      query-timeout: ${DB_QUERY_TIMEOUT_MS:30000}ms
   datasource:
     hikari:
       # 기본값(10개, 30초 대기)이면 DB가 느릴 때 스레드가 30초씩 묶여서, 2코어에 맞춰 5개로 줄이고 3초에 실패시킨다.

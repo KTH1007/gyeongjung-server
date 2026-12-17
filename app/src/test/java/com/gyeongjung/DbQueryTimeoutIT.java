@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -40,12 +42,27 @@ class DbQueryTimeoutIT extends AbstractMySqlIT {
     @Autowired EntityManager entityManager;
     @Autowired PlatformTransactionManager transactions;
     @Autowired DataSource dataSource;
+    @Autowired JdbcTemplate jdbcTemplate;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     @AfterEach
     void stopExecutor() {
         executor.shutdownNow();
+    }
+
+    @Test
+    void JdbcTemplate_쿼리도_정한_시간에_끊긴다() {
+        // when
+        long start = System.nanoTime();
+        Throwable thrown =
+                catchThrowable(() -> jdbcTemplate.queryForObject(SLOW_QUERY, Integer.class));
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+
+        // then
+        // 수집 저장(JdbcPositionEventStore)은 JdbcTemplate를 써서 JPA 쿼리 타임아웃이 걸리지 않는다.
+        assertThat(thrown).isInstanceOf(DataAccessException.class);
+        assertThat(elapsed).isLessThan(Duration.ofSeconds(5));
     }
 
     @Test
