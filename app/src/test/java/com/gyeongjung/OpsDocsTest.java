@@ -108,6 +108,19 @@ class OpsDocsTest {
     }
 
     @Test
+    void 알림_대응은_worker와_backup을_손으로_up_d_하지_않고_기존_컨테이너를_start로_켜라고_말한다() throws IOException {
+        // when
+        String section = section("docs/runbook.md", "## 알림별 대응");
+
+        // then
+        // APP_IMAGE 없이 up -d 하면 compose가 서버에서 이미지를 빌드해 컨테이너를 바꾼다(로컬에서 확인).
+        assertThat(section)
+                .doesNotContain("죽었으면 `docker compose up -d <서비스>`")
+                .doesNotContain("죽었으면 `docker compose up -d backup`")
+                .contains("docker compose start");
+    }
+
+    @Test
     void 배포_전_nginx_설정_점검은_채택한_방법과_채택하지_않은_방법을_이유와_함께_말한다() throws IOException {
         // when
         String section = section("docs/deploy.md", "### 설정 오류를 배포 전에 막는 방법");
