@@ -33,7 +33,7 @@
 ### 타깃 다운 (`target-down`, 2분 지속)
 - **의미**: Prometheus가 알림의 `job` 대상에서 지표를 못 가져온다. `job`이 `mysql-probe`, `nginx-probe`, `tls-expiry`, `edge-tls-expiry`이면 MySQL이나 nginx가 아니라 이들을 대신 확인하는 `blackbox`가 멈춘 것이고, 그동안은 MySQL과 nginx가 멈춰도 알림이 오지 않는다.
 - **먼저 볼 것**: 대시보드의 "타깃 상태", `docker compose ps`, `docker compose logs --tail 100 <서비스>`
-- **조치**: 죽었으면 `docker compose up -d <서비스>`. worker라면 DB가 살아 있는지도 본다.
+- **조치**: 죽었으면 `docker compose start <서비스>`로 기존 컨테이너를 같은 이미지 그대로 다시 켠다. worker라면 DB가 살아 있는지도 본다. 컨테이너가 없어졌으면, 이미지가 고정인 서비스(prometheus, blackbox 등)는 `docker compose up -d <서비스>`로 되지만 worker와 backup은 손으로 `up -d` 하지 않고 deploy 워크플로를 **지금 도는 커밋**을 `tag`에 넣어 실행한다. `APP_IMAGE`와 `BACKUP_IMAGE`가 없으면 compose가 서버에서 이미지를 빌드해 컨테이너를 바꾼다(아래 "설정 변경이 장애를 냈을 때"와 같은 이유, 로컬에서 확인).
 
 ### MySQL 멈춤 (`mysql-down`, 2분 지속)
 - **의미**: blackbox가 `mysql:3306`에 2분 넘게 연결하지 못했다. 앱이 DB를 쓸 수 없다. 메시지는 멈춘 뒤 3~4분에 온다(수집 15초, 평가 1분, 메시지 묶음 대기 30초가 더해진다. 로컬 측정 약 3분 30초). **연결은 받지만 쿼리에 답하지 못하는 상태는 이 알림이 못 잡는다**(멈춰 세운 MySQL에도 포트 연결은 성공하는 것을 로컬에서 확인했다). 그때는 커넥션 풀 알림과 worker 로그로 본다.
@@ -71,7 +71,7 @@
 ### 백업이 12시간 넘게 성공하지 않음 (`backup-stale`, 5분 지속)
 - **의미**: 마지막 성공한 백업이 12시간을 넘었거나(정기 백업이 두 번 연속 실패), 지표가 아예 없다(backup 컨테이너가 죽었거나 한 번도 안 돌았다). 요약 문구가 둘을 구분한다. 새 환경(지표 볼륨이 비어 있음)에서 첫 백업이 스키마가 생기기 전에 건너뛰어지면 5분 뒤 "지표 없음"으로 울리는 것이 정상이고, worker가 건강해진 뒤 수동 백업으로 해소한다.
 - **먼저 볼 것**: `docker compose ps backup`, `docker compose logs --tail 100 backup`, `docker compose exec backup ls -lt /backups`
-- **조치**: 컨테이너가 죽었으면 `docker compose up -d backup`. 로그의 원인(DB 비밀번호, 디스크 가득, mysql 다운)을 고친 뒤 `docker compose exec backup /ops/backup/backup.sh`로 수동 백업한다. 성공하면 알림이 몇 분 안에 해소된다.
+- **조치**: 컨테이너가 죽었으면 `docker compose start backup`(없어졌으면 위 "타깃 다운"처럼 deploy 워크플로). 로그의 원인(DB 비밀번호, 디스크 가득, mysql 다운)을 고친 뒤 `docker compose exec backup /ops/backup/backup.sh`로 수동 백업한다. 성공하면 알림이 몇 분 안에 해소된다.
 - backup 로그에 `시간 상한`이 있으면 백업이 정한 시간(`BACKUP_TIMEOUT_SECONDS`, 기본 1800초) 안에 끝나지 않아 중단된 것이다. `mysqldump`가 멈췄는지(DB 상태)와 서버 밖 복사가 멈췄는지(네트워크, 버킷)를 본다. 중단돼도 다음 일정에 다시 시도하므로 이 알림은 그것도 계속 실패할 때 울린다.
 
 ### 디스코드 메시지 `[환경] 백업 실패: …`
