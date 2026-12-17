@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionOperations;
 
 @SpringBootTest(properties = "logging.file.name=build/test-logs/gyeongjung.log")
 class JdbcPositionEventStoreIT extends MySqlContainerSupport {
@@ -44,7 +45,8 @@ class JdbcPositionEventStoreIT extends MySqlContainerSupport {
                 new CollectPositionsUseCase(
                         new ReplayPositionSource(new ClassPathResource(RECORDING), CLOCK),
                         store,
-                        event -> {});
+                        event -> {},
+                        TransactionOperations.withoutTransaction());
         logs.start();
         ((Logger) LoggerFactory.getLogger(JdbcPositionEventStore.class)).addAppender(logs);
     }

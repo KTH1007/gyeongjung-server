@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.transaction.support.TransactionOperations;
 
 class CollectPositionsUseCaseTest {
 
@@ -26,7 +27,8 @@ class CollectPositionsUseCaseTest {
                     new ReplayPositionSource(
                             new ClassPathResource("replay/seoul-position-2026-11-10.jsonl"), CLOCK),
                     store,
-                    published::add);
+                    published::add,
+                    TransactionOperations.withoutTransaction());
 
     @Test
     void 스냅샷_40개를_수집하면_고유_위치_396개를_저장한다() {
@@ -87,7 +89,10 @@ class CollectPositionsUseCaseTest {
         // given
         CollectPositionsUseCase empty =
                 new CollectPositionsUseCase(
-                        () -> new PositionSnapshot(NOW, List.of(), 0), store, published::add);
+                        () -> new PositionSnapshot(NOW, List.of(), 0),
+                        store,
+                        published::add,
+                        TransactionOperations.withoutTransaction());
 
         // when
         CollectResult result = empty.collectOnce();

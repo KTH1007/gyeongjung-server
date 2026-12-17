@@ -10,10 +10,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 class SchemaConventionIT extends AbstractMySqlIT {
 
-    private static final Set<String> PK_EXCEPTIONS =
-            Set.of("flyway_schema_history", "api_call_ledger");
-    private static final Set<String> APPEND_ONLY_TABLES =
-            Set.of("flyway_schema_history", "raw_position_event");
+    // 구조를 프레임워크(Flyway, Spring Modulith)가 정하는 테이블은 우리 규칙을 따를 수 없어 검사에서 뺀다.
+    private static final Set<String> FRAMEWORK_TABLES =
+            Set.of("flyway_schema_history", "event_publication");
+    private static final Set<String> PK_EXCEPTIONS = Set.of("api_call_ledger");
+    private static final Set<String> APPEND_ONLY_TABLES = Set.of("raw_position_event");
 
     @Autowired JdbcTemplate jdbcTemplate;
 
@@ -35,7 +36,9 @@ class SchemaConventionIT extends AbstractMySqlIT {
         List<String> tablesWithoutBigintPk = jdbcTemplate.queryForList(sql, String.class);
 
         // then
-        assertThat(tablesWithoutBigintPk).isSubsetOf(PK_EXCEPTIONS);
+        assertThat(tablesWithoutBigintPk)
+                .filteredOn(table -> !FRAMEWORK_TABLES.contains(table))
+                .isSubsetOf(PK_EXCEPTIONS);
     }
 
     @Test
@@ -81,7 +84,9 @@ class SchemaConventionIT extends AbstractMySqlIT {
         List<String> tablesWithoutAuditColumns = jdbcTemplate.queryForList(sql, String.class);
 
         // then
-        assertThat(tablesWithoutAuditColumns).isSubsetOf(APPEND_ONLY_TABLES);
+        assertThat(tablesWithoutAuditColumns)
+                .filteredOn(table -> !FRAMEWORK_TABLES.contains(table))
+                .isSubsetOf(APPEND_ONLY_TABLES);
     }
 
     @Test
@@ -90,7 +95,7 @@ class SchemaConventionIT extends AbstractMySqlIT {
         String sql =
                 """
                 select concat(table_name, '.', column_name) from information_schema.columns
-                where table_schema = database() and table_name <> 'flyway_schema_history'
+                where table_schema = database() and table_name not in ('flyway_schema_history', 'event_publication')
                   and data_type in ('datetime', 'timestamp') and column_type <> 'datetime(3)'
                 """;
 
