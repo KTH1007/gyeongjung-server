@@ -3,3 +3,6 @@ spring:
     url: ${DB_URL:jdbc:mysql://localhost:3307/gyeongjung}
     username: ${DB_USERNAME:gyeongjung}
     password: ${DB_PASSWORD}
+
+seoul:
+  source: replay   # 로컬은 키 없이 녹화본으로 돈다(키를 운영과 같이 쓰고 하루 1,000회 한도)
