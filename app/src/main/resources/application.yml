@@ -68,6 +68,7 @@ spring:
     hikari:
       # 기본값(10개, 30초 대기)이면 DB가 느릴 때 스레드가 30초씩 묶여서, 2코어에 맞춰 5개로 줄이고 3초에 실패시킨다.
       # SPRING_DATASOURCE_HIKARI_* 환경변수로 받으면 바인딩이 깨져 앱이 못 뜬다(ProdLikeDataSourceStartupIT).
+      # worker는 수집 잠금(GET_LOCK)이 연결 하나를 계속 쥐어서 다른 일에 쓰는 연결은 4개다(MySqlCollectorLock).
       maximum-pool-size: ${DB_POOL_MAX_SIZE:5}
       connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:3000}
       # 없으면 응답이 끊긴 연결이 끊기지 않는다(JdbcSocketTimeoutIT). socketTimeout은 쿼리 타임아웃(30초) 뒤의 마지막 안전망이다.
