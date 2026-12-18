@@ -28,6 +28,8 @@ tasks.bootJar {
 }
 
 tasks.test {
+    // 폴링이 저절로 돌면 컨텍스트를 재사용하는 다른 시험의 DB와 잠금에 끼어들어서 끈다. 켜야 하는 시험은 직접 켠다.
+    systemProperty("collector.polling.enabled", "false")
     // 시험이 저장소의 다른 파일을 직접 읽는다. 입력으로 선언하지 않으면 그 파일만 고친 뒤 test가 UP-TO-DATE로 건너뛴다.
     inputs
         .files(
