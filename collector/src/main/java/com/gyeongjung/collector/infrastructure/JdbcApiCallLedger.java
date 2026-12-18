@@ -1,0 +1,43 @@
+package com.gyeongjung.collector.infrastructure;
+
+import com.gyeongjung.collector.application.port.out.ApiCallLedger;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+@RequiredArgsConstructor
+public class JdbcApiCallLedger implements ApiCallLedger {
+
+    // INSERT IGNORE는 중복 말고 다른 오류도 삼켜서, 중복일 때만 아무것도 안 바꾸는 방식을 쓴다.
+    private static final String CREATE_DAY =
+            "insert into api_call_ledger (call_date, calls, created_at, updated_at)"
+                    + " values (?, 0, ?, ?) on duplicate key update call_date = call_date";
+
+    // 조건 확인과 증가가 한 문장이라 동시에 불러도 MySQL 행 잠금으로 한도를 넘지 않는다.
+    private static final String INCREMENT =
+            "update api_call_ledger set calls = calls + 1, updated_at = ?"
+                    + " where call_date = ? and calls < ?";
+
+    private final JdbcTemplate jdbc;
+
+    @Override
+    public boolean tryIncrement(LocalDate kstDate, int limit, Instant now) {
+        LocalDateTime at = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
+        jdbc.update(CREATE_DAY, kstDate, at, at);
+        return jdbc.update(INCREMENT, at, kstDate, limit) == 1;
+    }
+
+    @Override
+    public int callsOn(LocalDate kstDate) {
+        List<Integer> calls =
+                jdbc.queryForList(
+                        "select calls from api_call_ledger where call_date = ?",
+                        Integer.class,
+                        kstDate);
+        return calls.isEmpty() ? 0 : calls.getFirst();
+    }
+}
