@@ -20,5 +20,6 @@ class SeoulSourceDefaultIT extends MySqlContainerSupport {
         // when & then
         assertThat(context.getBeansOfType(PositionSource.class)).isEmpty();
         assertThat(context.getBeansOfType(SeoulApiProperties.class)).isEmpty();
+        assertThat(context.getBeansOfType(PollingLoop.class)).isEmpty();
     }
 }

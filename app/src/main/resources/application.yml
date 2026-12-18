@@ -80,6 +80,11 @@ spring:
 app:
   role: worker
 
+collector:
+  polling:
+    # app 모듈 시험은 build.gradle.kts에서 끈다. 저절로 돌면 시험끼리 함께 쓰는 DB와 잠금에 끼어든다.
+    enabled: true
+
 seoul:
   # source(live)는 기본값을 두지 않는다. 로컬과 시험이 실제 키로 서울 API를 부르지 않게 운영 설정에서만 켠다.
   api:

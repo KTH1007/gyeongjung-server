@@ -25,5 +25,6 @@ class SeoulSourceReplayIT extends MySqlContainerSupport {
         assertThat(source).isInstanceOf(ReplayPositionSource.class);
         assertThat(source.fetch().events()).hasSize(26);
         assertThat(context.getBeansOfType(SeoulApiProperties.class)).isEmpty();
+        assertThat(context.getBean(PollingLoop.class).isRunning()).isFalse();
     }
 }
