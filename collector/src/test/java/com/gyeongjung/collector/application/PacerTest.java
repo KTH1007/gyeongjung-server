@@ -63,6 +63,21 @@ class PacerTest {
         assertThat(delay).isEqualTo(Duration.between(kst(0, 59, 5), kst(5, 30, 0)));
     }
 
+    @Test
+    void 운행_시작_직전에_시작해_직후에_끝난_차례는_바로_다시_돈다() {
+        // given
+        // 예약 실행기가 05:30보다 조금 일찍 깨우면 시작은 운행 밖이고 끝은 05:30을 넘을 수 있다.
+        Instant started = kst(5, 30, 0).minusMillis(1);
+        Instant finished = kst(5, 30, 0).plusMillis(1);
+
+        // when
+        Duration delay = pacer.delayAfter(started, finished);
+
+        // then
+        // 끝난 시각으로 다음 운행 시작을 찾으면 다음 날 05:30이 되어 하루를 통째로 건너뛴다.
+        assertThat(delay).isZero();
+    }
+
     private static Instant kst(int hour, int minute, int second) {
         return DAY.atTime(LocalTime.of(hour, minute, second)).atZone(AppTimeZone.KST).toInstant();
     }

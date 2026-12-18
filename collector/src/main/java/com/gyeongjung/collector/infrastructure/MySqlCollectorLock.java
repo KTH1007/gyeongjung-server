@@ -76,6 +76,10 @@ public class MySqlCollectorLock implements CollectorLock {
     }
 
     private void closeConnection() {
+        // 연결을 빌리다 실패하면 닫을 연결이 없다.
+        if (connection == null) {
+            return;
+        }
         try {
             connection.close();
         } catch (SQLException e) {
