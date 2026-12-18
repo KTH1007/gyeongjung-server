@@ -47,8 +47,8 @@ public class JdbcPositionEventStore implements PositionEventStore {
             }
         }
         if (overlapped > 0) {
-            // 정상이면 위 조회에서 다 걸러진다. 여기 오면 다른 수집과 겹쳤다는 뜻이라 잠금(#9)을 의심한다.
-            log.warn("다른 수집이 먼저 저장한 위치 {}개를 건너뛰었다", overlapped);
+            // 정상이면 위 조회에서 다 걸러진다. 여기 오면 다른 수집과 겹쳤거나(잠금 #9를 의심) 한 응답에 같은 위치가 두 번 온 것이다.
+            log.warn("이미 저장된 위치 {}개를 건너뛰었다 (다른 수집과 겹쳤거나 한 응답에 같은 위치가 두 번 옴)", overlapped);
         }
         return saved;
     }
