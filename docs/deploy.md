@@ -425,7 +425,11 @@ worker가 실시간 소스(`seoul.source=live`, 운영 설정)일 때만 읽는�
 1. 서울 열린데이터광장에서 새 키를 받는다. 재발급하면 옛 키가 바로 무효가 되는지는 확인하지 않았다.
 2. `.env`의 `SEOUL_KEY`를 새 값으로 고친다(위 "`.env`에 값을 넣는 방법"으로 덧붙이면 마지막 줄이 쓰인다).
 3. 위 원칙의 `APP`을 구한 뒤 `sudo -H -u gyeongjung-deploy env APP_IMAGE="$APP" docker compose -p gyeongjung up -d --no-build worker`.
-4. 확인: worker가 `healthy`가 된다. 키가 맞는지는 폴링(#9)이 생기기 전에는 서울을 부르지 않아 확인할 수 없다. 폴링이 생기면 확인 방법을 여기에 더한다.
+4. 확인: worker가 `healthy`가 된다. 키가 서울에서 통하는지는 운행 시간(05:30~01:00)에 worker 로그로 본다.
+   `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung logs --since 10m worker | grep -E '수집: 받음|서울 위치'`
+   - `수집: 받음 N, 저장 N, 버린 행 N`이 보이면 키가 통한다.
+   - `서울 위치를 받지 못했다 (API_ERROR)`가 보이면 함께 나오는 예외 줄의 `서울 위치 API 오류 <코드>`로 원인을 본다. 키가 틀리면 서울이 오류 코드를 준다.
+   - 운행 시간 밖에는 서울을 부르지 않아서 아무 줄도 나오지 않는다.
 
 ### 그 밖의 시크릿
 - **클라이언트 인증서 개인 키(AOP)**: `docs/runbook.md`의 "클라이언트 인증서(Authenticated Origin Pulls)를 켜고 관리한다"의 "교체". 서버에는 개인 키가 없다.
