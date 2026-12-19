@@ -19,6 +19,7 @@ public final class PollingSchedule {
                     new Window(LocalTime.of(20, 30), LocalTime.of(1, 0), Duration.ofSeconds(90)));
 
     private static final LocalTime FIRST_START = WINDOWS.getFirst().start();
+    private static final LocalTime LAST_END = WINDOWS.getLast().end();
 
     public Optional<Duration> intervalAt(ZonedDateTime time) {
         LocalTime kst = time.withZoneSameInstant(AppTimeZone.KST).toLocalTime();
@@ -29,6 +30,12 @@ public final class PollingSchedule {
         ZonedDateTime kst = time.withZoneSameInstant(AppTimeZone.KST);
         ZonedDateTime start = kst.toLocalDate().atTime(FIRST_START).atZone(AppTimeZone.KST);
         return start.isAfter(kst) ? start : start.plusDays(1);
+    }
+
+    public ZonedDateTime nextWindowEnd(ZonedDateTime time) {
+        ZonedDateTime kst = time.withZoneSameInstant(AppTimeZone.KST);
+        ZonedDateTime end = kst.toLocalDate().atTime(LAST_END).atZone(AppTimeZone.KST);
+        return end.isAfter(kst) ? end : end.plusDays(1);
     }
 
     public int expectedDailyCalls() {

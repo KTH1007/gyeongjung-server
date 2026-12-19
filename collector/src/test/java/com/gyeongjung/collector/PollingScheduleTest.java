@@ -93,6 +93,17 @@ class PollingScheduleTest {
         assertThat(calls).isEqualTo(900);
     }
 
+    @Test
+    void 운행_끝은_그_시각_뒤에_처음_오는_01시다() {
+        // when & then
+        assertThat(schedule.nextWindowEnd(kst(LocalTime.of(0, 30))))
+                .isEqualTo(kst(LocalTime.of(1, 0)));
+        assertThat(schedule.nextWindowEnd(kst(LocalTime.of(10, 0))))
+                .isEqualTo(kst(LocalTime.of(1, 0)).plusDays(1));
+        assertThat(schedule.nextWindowEnd(kst(LocalTime.of(1, 0))))
+                .isEqualTo(kst(LocalTime.of(1, 0)).plusDays(1));
+    }
+
     private static ZonedDateTime kst(LocalTime time) {
         return ZonedDateTime.of(DAY, time, AppTimeZone.KST);
     }

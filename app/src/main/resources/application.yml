@@ -86,6 +86,12 @@ collector:
     # app 모듈 시험은 build.gradle.kts에서 끈다. 저절로 돌면 시험끼리 함께 쓰는 DB와 잠금에 끼어든다.
     enabled: true
 
+ops:
+  environment: dev   # 운영 알림 제목 접두어. application-prod.yml이 prod로 덮어쓴다.
+  discord:
+    # 비면 디스코드로 보내지 않고 로그로만 남긴다. 주소는 환경 변수로만 받는다.
+    webhook-url: ${DISCORD_WEBHOOK_URL:}
+
 seoul:
   # source(live)는 기본값을 두지 않는다. 로컬과 시험이 실제 키로 서울 API를 부르지 않게 운영 설정에서만 켠다.
   api:
