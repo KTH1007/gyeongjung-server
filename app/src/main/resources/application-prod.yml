@@ -6,3 +6,6 @@ spring:
 
 seoul:
   source: live   # 서버 .env의 SEOUL_KEY가 있어야 worker가 뜬다(runbook "종료 코드 20의 원인 찾기")
+
+ops:
+  environment: prod

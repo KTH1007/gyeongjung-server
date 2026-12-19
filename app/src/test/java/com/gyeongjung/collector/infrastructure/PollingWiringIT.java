@@ -3,11 +3,16 @@ package com.gyeongjung.collector.infrastructure;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.gyeongjung.collector.application.PollingWatchdog;
+import com.gyeongjung.ops.OpsAlert;
+import com.gyeongjung.ops.OpsNotifier;
 import com.gyeongjung.shared.MySqlContainerSupport;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +37,8 @@ class PollingWiringIT extends MySqlContainerSupport {
     private static final Instant DAYTIME = Instant.parse("2026-11-10T01:00:00Z");
 
     @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired PollingWatchdog watchdog;
+    @Autowired RecordingNotifier alerts;
 
     @AfterEach
     void clean() {
@@ -49,6 +56,19 @@ class PollingWiringIT extends MySqlContainerSupport {
         assertThat(count("select IS_USED_LOCK('gyeongjung-collector') is not null")).isEqualTo(1);
     }
 
+    @Test
+    void 차례가_끝나면_워치독에_박동을_남긴다() {
+        // when & then
+        // 첫 차례가 DAYTIME에 박동을 남겼다면, 6분 뒤 확인은 10:00:00부터 멈췄다고 본다.
+        await().atMost(Duration.ofSeconds(10))
+                .untilAsserted(() -> {
+                    watchdog.check(DAYTIME.plus(Duration.ofMinutes(6)));
+                    assertThat(alerts.sent)
+                            .extracting(OpsAlert::detail)
+                            .contains("10:00:00부터 6분째 차례가 끝나지 않음");
+                });
+    }
+
     private long count(String sql) {
         return jdbcTemplate.queryForObject(sql, Long.class);
     }
@@ -59,6 +79,21 @@ class PollingWiringIT extends MySqlContainerSupport {
         @Primary
         Clock fixedClock() {
             return Clock.fixed(DAYTIME, ZoneOffset.UTC);
+        }
+
+        @Bean
+        @Primary
+        RecordingNotifier recordingNotifier() {
+            return new RecordingNotifier();
+        }
+    }
+
+    static class RecordingNotifier implements OpsNotifier {
+        final List<OpsAlert> sent = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void notify(OpsAlert alert) {
+            sent.add(alert);
         }
     }
 }
