@@ -390,11 +390,14 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 - 확인: SSH 터널로 접속해 새 비밀번호로 로그인되고 옛 비밀번호가 거절된다.
 
 ### Discord 웹훅 (`DISCORD_WEBHOOK_URL`)
-Grafana(시작할 때 `$__env{DISCORD_WEBHOOK_URL}`), backup, certbot-renew가 컨테이너를 만들 때의 환경변수로 읽는다.
+Grafana(시작할 때 `$__env{DISCORD_WEBHOOK_URL}`), backup, certbot-renew, worker(운영 알림, #10)가 컨테이너를 만들 때의 환경변수로 읽는다.
 1. Discord 채널 설정의 연동에서 새 웹훅을 만든다.
 2. `.env`의 `DISCORD_WEBHOOK_URL`을 새 주소로 고친다.
 3. 위 원칙의 `BAK`을 구한 뒤 `sudo -H -u gyeongjung-deploy env BACKUP_IMAGE="$BAK" docker compose -p gyeongjung up -d --no-build grafana backup certbot-renew`.
+   이어서 위 원칙의 `APP`을 구한 뒤 `sudo -H -u gyeongjung-deploy env APP_IMAGE="$APP" docker compose -p gyeongjung up -d --no-build worker`.
 4. 확인: `docs/runbook.md`의 "서버의 Grafana에 접속하고 웹훅을 시험한다"로 새 웹훅에 메시지가 도착하는지 본다.
+   worker는 시험 메시지를 보내지 않고 값이 들어갔는지만 본다(값은 출력하지 않는다).
+   `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec worker bash -c 'test -n "$DISCORD_WEBHOOK_URL" && echo 있음 || echo 없음'`
 5. Discord에서 옛 웹훅을 삭제한다.
 - 유출이 의심되면(웹훅 주소가 있으면 누구나 그 채널에 글을 쓸 수 있다) **먼저 Discord에서 그 웹훅을 삭제**하고 새것을 연결한다. 그 사이에는 알림이 오지 않는다.
 

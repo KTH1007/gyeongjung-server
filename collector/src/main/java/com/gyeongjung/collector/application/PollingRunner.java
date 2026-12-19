@@ -18,21 +18,23 @@ public final class PollingRunner {
     private final Pacer pacer;
     private final DailyCallBudget budget;
     private final CollectorLock lock;
+    private final GapTracker gaps;
     private final Clock clock;
     private Boolean lastHeld;
     private boolean budgetExhausted;
 
     public PollingRunner(
             CollectPositionsUseCase collect,
-            PollingSchedule schedule,
             DailyCallBudget budget,
             CollectorLock lock,
+            GapTracker gaps,
             Clock clock) {
         this.collect = collect;
-        this.schedule = schedule;
+        this.schedule = new PollingSchedule();
         this.pacer = new Pacer(schedule);
         this.budget = budget;
         this.lock = lock;
+        this.gaps = gaps;
         this.clock = clock;
     }
 
@@ -42,9 +44,11 @@ public final class PollingRunner {
             pollIfAllowed(startedAt);
         } catch (PositionSourceException e) {
             log.warn("서울 위치를 받지 못했다 ({})", e.getKind(), e);
+            recordFailure(startedAt, e.getKind().name());
         } catch (RuntimeException e) {
             // 한 번의 오류로 반복이 멈추면 수집이 조용히 끊겨서, 남기고 다음 차례로 넘어간다.
             log.error("수집 차례가 예상하지 못한 오류로 끝났다", e);
+            recordFailure(startedAt, "ERROR");
         }
         return pacer.delayAfter(startedAt, clock.instant());
     }
@@ -54,14 +58,54 @@ public final class PollingRunner {
         if (schedule.intervalAt(AppTimeZone.inKst(now)).isEmpty()) {
             return;
         }
+        boolean wasCollecting = collecting();
         if (!holdsLock()) {
             return;
         }
+        // 잠금을 새로 얻었으면 이 worker가 수집하지 않던 동안의 끊김을 센다.
+        if (!wasCollecting) {
+            reconcileGaps(now);
+        }
         if (!withinBudget(now)) {
+            recordFailure(now, "BUDGET");
             return;
         }
         CollectResult result = collect.collectOnce();
         log.info("수집: 받음 {}, 저장 {}, 버린 행 {}", result.fetched(), result.stored(), result.skipped());
+        recordSuccess(now);
+    }
+
+    private void reconcileGaps(Instant now) {
+        try {
+            gaps.reconcile(now);
+        } catch (RuntimeException e) {
+            log.error("꺼져 있던 동안의 끊김을 세지 못했다", e);
+        }
+    }
+
+    // 기록하다 난 예외가 runOnce 밖으로 나가면 다음 차례 예약이 끊겨서, 기록 실패는 여기서 끝낸다.
+    private void recordSuccess(Instant now) {
+        try {
+            gaps.onSuccess(now);
+        } catch (RuntimeException e) {
+            log.error("수집 복구를 기록하지 못했다", e);
+        }
+    }
+
+    private void recordFailure(Instant now, String reason) {
+        if (!collecting()) {
+            return;
+        }
+        try {
+            gaps.onFailure(now, reason);
+        } catch (RuntimeException e) {
+            log.error("수집 끊김을 기록하지 못했다", e);
+        }
+    }
+
+    // 잠금을 쥔 worker만 수집하므로 끊김도 그 worker만 센다.
+    private boolean collecting() {
+        return Boolean.TRUE.equals(lastHeld);
     }
 
     // 차례마다 남기면 대기 worker가 하루 수백 줄을 쌓아서, 상태가 바뀔 때만 남긴다.

@@ -28,4 +28,15 @@ class CollectionGapEntity extends BaseEntity {
         this.startedAt = startedAt;
         this.reason = reason;
     }
+
+    // 열림 -> 닫힘 한 번뿐이다. 두 번 닫으면 처음 끝난 시각이 덮여 갭 길이가 틀어진다.
+    void close(Instant endedAt) {
+        if (this.endedAt != null) {
+            throw new IllegalStateException("이미 닫힌 갭이다");
+        }
+        if (endedAt.isBefore(startedAt)) {
+            throw new IllegalArgumentException("종료 시각이 시작 시각보다 이르다");
+        }
+        this.endedAt = endedAt;
+    }
 }

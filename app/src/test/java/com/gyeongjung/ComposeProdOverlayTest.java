@@ -386,6 +386,19 @@ class ComposeProdOverlayTest {
         assertThat(passed).as("backup 서비스가 받는 환경변수").containsAll(guided);
     }
 
+    // 운영 알림(#10)은 Grafana, backup과 같은 웹훅으로 간다. 빠지면 worker 알림이 로그로만 남아 아무도 모른다.
+    @Test
+    void worker는_운영_알림용_디스코드_웹훅을_받는다() throws IOException, InterruptedException {
+        // given
+        Map<String, Object> worker = services(effectiveProdConfig("")).get("worker");
+
+        // when
+        Set<String> passed = environmentKeys(worker);
+
+        // then
+        assertThat(passed).contains("DISCORD_WEBHOOK_URL");
+    }
+
     // 대시보드를 열면 Grafana가 384MiB 한도를 넘어 강제 종료됐다(2026-11-30, 최고 380MiB, 익명 메모리만 325MiB).
     // worker는 JVM 힙 상한이 한도의 60%라서 부하가 걸리면 한도 근처까지 가고, backup은 데이터가 늘면 덤프와 업로드에 더 쓴다.
     @Test
