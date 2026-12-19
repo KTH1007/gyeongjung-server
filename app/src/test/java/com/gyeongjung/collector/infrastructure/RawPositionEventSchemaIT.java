@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,7 +62,8 @@ class RawPositionEventSchemaIT extends MySqlContainerSupport {
     @Test
     void 갭을_저장하면_생성_시각과_수정_시각이_채워진다() {
         // given
-        Instant before = Instant.now();
+        // 앱 시계가 밀리초 아래를 버리므로 기준도 맞춘다. 같은 밀리초 안에 저장되면 감사 시각이 더 작아진다.
+        Instant before = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         CollectionGapEntity gap =
                 new CollectionGapEntity(Instant.parse("2026-11-10T13:00:00Z"), "api_failure");
 
