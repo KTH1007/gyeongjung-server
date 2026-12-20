@@ -1,10 +1,11 @@
 package com.gyeongjung.collector.infrastructure;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -71,12 +72,12 @@ class WatchdogLoopTest {
     void 멈출_때_돌던_확인이_끝나기를_기다린다() {
         // given
         CountDownLatch started = new CountDownLatch(1);
+        AtomicBoolean released = new AtomicBoolean();
         loop =
                 new WatchdogLoop(
                         () -> {
                             started.countDown();
-                            spinFor(Duration.ofMillis(200));
-                            checks.incrementAndGet();
+                            spinUntil(released);
                         },
                         Duration.ofMillis(20),
                         true);
@@ -84,16 +85,17 @@ class WatchdogLoopTest {
         await().until(() -> started.getCount() == 0);
 
         // when
-        loop.stop();
+        CompletableFuture<Void> stopping = CompletableFuture.runAsync(loop::stop);
 
         // then
-        assertThat(checks.get()).isEqualTo(1);
+        await().during(Duration.ofMillis(200)).until(() -> !stopping.isDone());
+        released.set(true);
+        await().atMost(Duration.ofSeconds(1)).until(stopping::isDone);
     }
 
-    // 중단 요청을 무시하고 끝까지 도는 확인을 흉내 낸다.
-    private static void spinFor(Duration duration) {
-        long until = System.nanoTime() + duration.toNanos();
-        while (System.nanoTime() < until) {
+    // 중단 요청을 무시하고 풀어 줄 때까지 도는 확인을 흉내 낸다.
+    private static void spinUntil(AtomicBoolean released) {
+        while (!released.get()) {
             Thread.onSpinWait();
         }
     }

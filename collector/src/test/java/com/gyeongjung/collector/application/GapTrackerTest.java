@@ -12,8 +12,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class GapTrackerTest {
@@ -253,6 +255,82 @@ class GapTrackerTest {
     }
 
     @Test
+    void 재조정의_기록만_실패했으면_다시_불러도_같은_갭을_또_만들지_않는다() {
+        // given
+        store.lastCollectedAt = Optional.of(kst(23, 0, 0).minus(Duration.ofDays(1)));
+        store.failOnClose = true;
+        assertThatThrownBy(() -> tracker.reconcile(kst(5, 31, 0)))
+                .isInstanceOf(IllegalStateException.class);
+
+        // when
+        store.failOnClose = false;
+        tracker.reconcile(kst(5, 31, 0));
+
+        // then
+        assertThat(store.opened)
+                .containsExactly(new Opened(kst(23, 0, 0).minus(Duration.ofDays(1)), "RESTART"));
+        assertThat(store.closed).containsExactly(kst(1, 0, 0));
+        assertThat(alerts).hasSize(1);
+    }
+
+    @Test
+    void 마지막_수집이_운행이_끝난_뒤에_찍혔으면_다음_05시30분부터_센다() {
+        // given
+        // 00:59:59에 시작한 차례의 응답이 01:00 뒤에 와서 수집 시각이 밤에 찍혔다.
+        store.lastCollectedAt = Optional.of(kst(1, 0, 1));
+
+        // when
+        tracker.reconcile(kst(5, 40, 0));
+
+        // then
+        assertThat(store.opened).containsExactly(new Opened(kst(5, 30, 0), "RESTART"));
+    }
+
+    @Test
+    void 잠금을_다시_얻고_재조정이_실패해도_잠금이_없던_동안을_끊김으로_세지_않는다() {
+        // given
+        // 10:00까지 수집하다 잠금을 잃었고, 그동안 다른 worker가 수집했다.
+        tracker.onSuccess(kst(10, 0, 0));
+        store.failOnLatestOpen = true;
+        assertThatThrownBy(() -> tracker.reconcile(kst(10, 30, 0)))
+                .isInstanceOf(IllegalStateException.class);
+
+        // when
+        tracker.onSuccess(kst(10, 30, 0));
+
+        // then
+        assertThat(store.opened).isEmpty();
+        assertThat(alerts).isEmpty();
+    }
+
+    @Test
+    void 이어받은_갭이_밤을_넘기면_아침_구간도_재시작_원인으로_남긴다() {
+        // given
+        store.latestOpenStart = Optional.of(kst(23, 0, 0).minus(Duration.ofDays(1)));
+        tracker.reconcile(kst(10, 0, 0));
+
+        // when
+        tracker.onSuccess(kst(10, 0, 0));
+
+        // then
+        assertThat(store.opened).containsExactly(new Opened(kst(5, 30, 0), "RESTART"));
+        assertThat(store.closed).containsExactly(kst(1, 0, 0), kst(10, 0, 0));
+    }
+
+    @Test
+    void 밤_앞_구간은_그_구간에서_난_실패의_원인으로_남긴다() {
+        // given
+        tracker.onSuccess(kst(0, 54, 0));
+        tracker.onFailure(kst(0, 58, 30), "TRANSPORT");
+
+        // when
+        tracker.onFailure(kst(5, 30, 0), "API_ERROR");
+
+        // then
+        assertThat(store.opened).containsExactly(new Opened(kst(0, 54, 0), "TRANSPORT"));
+    }
+
+    @Test
     void 운행_중에_죽고_다음_날_아침에_뜨면_밤_앞_구간을_남긴다() {
         // given
         store.lastCollectedAt = Optional.of(kst(23, 0, 0).minus(Duration.ofDays(1)));
@@ -321,8 +399,11 @@ class GapTrackerTest {
 
         private final List<Opened> opened = new ArrayList<>();
         private final List<Instant> closed = new ArrayList<>();
+        // 열린 적 없는 갭을 닫으면 실제 저장소는 조용히 넘어가서, 시험에서는 바로 드러나게 던진다.
+        private final Set<Instant> openStarts = new HashSet<>();
         private boolean failOnOpen;
         private boolean failOnClose;
+        private boolean failOnLatestOpen;
         private Optional<Instant> latestOpenStart = Optional.empty();
         private Optional<Instant> lastCollectedAt = Optional.empty();
 
@@ -332,18 +413,26 @@ class GapTrackerTest {
                 throw new IllegalStateException("DB 장애");
             }
             opened.add(new Opened(startedAt, reason));
+            openStarts.add(startedAt);
         }
 
         @Override
-        public void closeOpen(Instant endedAt) {
+        public void close(Instant startedAt, Instant endedAt) {
             if (failOnClose) {
                 throw new IllegalStateException("DB 장애");
+            }
+            boolean leftover = latestOpenStart.filter(startedAt::equals).isPresent();
+            if (!openStarts.remove(startedAt) && !leftover) {
+                throw new AssertionError("열린 적 없는 갭을 닫음: " + startedAt);
             }
             closed.add(endedAt);
         }
 
         @Override
         public Optional<Instant> latestOpenStart() {
+            if (failOnLatestOpen) {
+                throw new IllegalStateException("DB 장애");
+            }
             return latestOpenStart;
         }
 
