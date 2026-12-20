@@ -22,6 +22,8 @@ public final class PollingRunner {
     private final Clock clock;
     private Boolean lastHeld;
     private boolean budgetExhausted;
+    // 재조정이 실패하면 다음 차례에 같은 시각으로 다시 한다. 끝나면 null.
+    private Instant reconcileFrom;
 
     public PollingRunner(
             CollectPositionsUseCase collect,
@@ -64,7 +66,10 @@ public final class PollingRunner {
         }
         // 잠금을 새로 얻었으면 이 worker가 수집하지 않던 동안의 끊김을 센다.
         if (!wasCollecting) {
-            reconcileGaps(now);
+            reconcileFrom = now;
+        }
+        if (reconcileFrom != null) {
+            reconcileGaps();
         }
         if (!withinBudget(now)) {
             recordFailure(now, "BUDGET");
@@ -75,9 +80,10 @@ public final class PollingRunner {
         recordSuccess(now);
     }
 
-    private void reconcileGaps(Instant now) {
+    private void reconcileGaps() {
         try {
-            gaps.reconcile(now);
+            gaps.reconcile(reconcileFrom);
+            reconcileFrom = null;
         } catch (RuntimeException e) {
             log.error("꺼져 있던 동안의 끊김을 세지 못했다", e);
         }

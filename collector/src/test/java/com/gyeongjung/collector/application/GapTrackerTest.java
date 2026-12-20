@@ -54,11 +54,31 @@ class GapTrackerTest {
 
         // when
         tracker.onFailure(kst(10, 5, 0), "TRANSPORT");
-        tracker.onSuccess(kst(10, 6, 30));
 
         // then
         assertThat(store.opened).isEmpty();
         assertThat(alerts).isEmpty();
+    }
+
+    @Test
+    void 실패가_5분을_넘기_전에_회복해도_성공_사이가_5분을_넘으면_지난_끊김으로_남긴다() {
+        // given
+        tracker.onSuccess(kst(10, 0, 0));
+        tracker.onFailure(kst(10, 5, 0), "TRANSPORT");
+
+        // when
+        tracker.onSuccess(kst(10, 6, 30));
+
+        // then
+        assertThat(store.opened).containsExactly(new Opened(kst(10, 0, 0), "TRANSPORT"));
+        assertThat(store.closed).containsExactly(kst(10, 6, 30));
+        assertThat(alerts)
+                .singleElement()
+                .satisfies(alert -> {
+                    assertThat(alert.severity()).isEqualTo(Severity.INFO);
+                    assertThat(alert.title()).isEqualTo("지난 수집 끊김");
+                    assertThat(alert.detail()).isEqualTo("10:00:00 ~ 10:06:30 (6분, 원인 TRANSPORT)");
+                });
     }
 
     @Test
@@ -110,6 +130,27 @@ class GapTrackerTest {
     }
 
     @Test
+    void 밤을_넘겨서도_끊겨_있으면_05시30분부터_새_갭으로_센다() {
+        // given
+        tracker.onSuccess(kst(0, 50, 0));
+        tracker.onFailure(kst(0, 56, 0), "TRANSPORT");
+
+        // when
+        tracker.onFailure(kst(5, 30, 0), "TRANSPORT");
+        tracker.onFailure(kst(5, 36, 0), "TRANSPORT");
+
+        // then
+        assertThat(store.closed).containsExactly(kst(1, 0, 0));
+        assertThat(store.opened)
+                .containsExactly(
+                        new Opened(kst(0, 50, 0), "TRANSPORT"),
+                        new Opened(kst(5, 30, 0), "TRANSPORT"));
+        assertThat(alerts)
+                .extracting(OpsAlert::title)
+                .containsExactly("수집 끊김", "운행 종료로 끊김 마감", "수집 끊김");
+    }
+
+    @Test
     void 성공한_적이_없으면_첫_실패부터_센다() {
         // when
         tracker.onFailure(kst(10, 0, 0), "TRANSPORT");
@@ -120,16 +161,38 @@ class GapTrackerTest {
     }
 
     @Test
-    void 갭_기록이_실패해도_알림은_한_번만_간다() {
+    void 갭_기록이_실패하면_알림은_한_번만_보내고_다음_차례에_다시_기록한다() {
         // given
         store.failOnOpen = true;
         tracker.onSuccess(kst(10, 0, 0));
-
-        // when & then
         assertThatThrownBy(() -> tracker.onFailure(kst(10, 6, 0), "TRANSPORT"))
                 .isInstanceOf(IllegalStateException.class);
+
+        // when
+        store.failOnOpen = false;
         tracker.onFailure(kst(10, 7, 30), "TRANSPORT");
+
+        // then
+        assertThat(store.opened).containsExactly(new Opened(kst(10, 0, 0), "TRANSPORT"));
         assertThat(alerts).hasSize(1);
+    }
+
+    @Test
+    void 복구_기록이_실패하면_다음_차례에_다시_닫는다() {
+        // given
+        tracker.onSuccess(kst(10, 0, 0));
+        tracker.onFailure(kst(10, 6, 0), "TRANSPORT");
+        store.failOnClose = true;
+        assertThatThrownBy(() -> tracker.onSuccess(kst(10, 9, 0)))
+                .isInstanceOf(IllegalStateException.class);
+
+        // when
+        store.failOnClose = false;
+        tracker.onSuccess(kst(10, 10, 30));
+
+        // then
+        assertThat(store.closed).containsExactly(kst(10, 9, 0));
+        assertThat(alerts).extracting(OpsAlert::title).containsExactly("수집 끊김", "수집 복구");
     }
 
     @Test
@@ -190,6 +253,37 @@ class GapTrackerTest {
     }
 
     @Test
+    void 운행_중에_죽고_다음_날_아침에_뜨면_밤_앞_구간을_남긴다() {
+        // given
+        store.lastCollectedAt = Optional.of(kst(23, 0, 0).minus(Duration.ofDays(1)));
+
+        // when
+        tracker.reconcile(kst(5, 31, 0));
+
+        // then
+        assertThat(store.opened)
+                .containsExactly(new Opened(kst(23, 0, 0).minus(Duration.ofDays(1)), "RESTART"));
+        assertThat(store.closed).containsExactly(kst(1, 0, 0));
+    }
+
+    @Test
+    void 여러_날_꺼져_있었으면_운행일마다_따로_남긴다() {
+        // given
+        store.lastCollectedAt = Optional.of(kst(23, 0, 0).minus(Duration.ofDays(2)));
+
+        // when
+        tracker.reconcile(kst(5, 31, 0));
+
+        // then
+        assertThat(store.opened)
+                .containsExactly(
+                        new Opened(kst(23, 0, 0).minus(Duration.ofDays(2)), "RESTART"),
+                        new Opened(kst(5, 30, 0).minus(Duration.ofDays(1)), "RESTART"));
+        assertThat(store.closed)
+                .containsExactly(kst(1, 0, 0).minus(Duration.ofDays(1)), kst(1, 0, 0));
+    }
+
+    @Test
     void 끊긴_채_꺼졌으면_그_갭을_이어가고_다시_알리지_않는다() {
         // given
         store.latestOpenStart = Optional.of(kst(10, 0, 0));
@@ -228,6 +322,7 @@ class GapTrackerTest {
         private final List<Opened> opened = new ArrayList<>();
         private final List<Instant> closed = new ArrayList<>();
         private boolean failOnOpen;
+        private boolean failOnClose;
         private Optional<Instant> latestOpenStart = Optional.empty();
         private Optional<Instant> lastCollectedAt = Optional.empty();
 
@@ -241,6 +336,9 @@ class GapTrackerTest {
 
         @Override
         public void closeOpen(Instant endedAt) {
+            if (failOnClose) {
+                throw new IllegalStateException("DB 장애");
+            }
             closed.add(endedAt);
         }
 
@@ -250,8 +348,8 @@ class GapTrackerTest {
         }
 
         @Override
-        public Optional<Instant> lastCollectedAt() {
-            return lastCollectedAt;
+        public Optional<Instant> lastCollectedBefore(Instant before) {
+            return lastCollectedAt.filter(at -> at.isBefore(before));
         }
     }
 }

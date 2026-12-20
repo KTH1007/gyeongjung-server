@@ -13,7 +13,7 @@ public class JpaCollectionGapStore implements CollectionGapStore {
     private static final String LATEST_OPEN =
             "select g from CollectionGapEntity g where g.endedAt is null order by g.startedAt desc";
     private static final String LAST_COLLECTED =
-            "select max(e.polledAt) from RawPositionEventEntity e";
+            "select max(e.polledAt) from RawPositionEventEntity e where e.polledAt < :before";
 
     private final EntityManager entityManager;
     private final TransactionOperations transactions;
@@ -48,11 +48,13 @@ public class JpaCollectionGapStore implements CollectionGapStore {
         return Optional.of(latest.getFirst().getStartedAt());
     }
 
-    // 행이 없으면 max는 null이다.
     @Override
-    public Optional<Instant> lastCollectedAt() {
+    public Optional<Instant> lastCollectedBefore(Instant before) {
         return Optional.ofNullable(
-                entityManager.createQuery(LAST_COLLECTED, Instant.class).getSingleResult());
+                entityManager
+                        .createQuery(LAST_COLLECTED, Instant.class)
+                        .setParameter("before", before)
+                        .getSingleResult());
     }
 
     private void closeLatestOpen(Instant endedAt) {
