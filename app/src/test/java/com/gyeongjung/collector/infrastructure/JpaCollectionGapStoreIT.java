@@ -61,7 +61,7 @@ class JpaCollectionGapStoreIT extends MySqlContainerSupport {
         store.open(TEN, "TRANSPORT");
 
         // when
-        store.closeOpen(TEN.plusSeconds(540));
+        store.close(TEN, TEN.plusSeconds(540));
 
         // then
         assertThat(gaps())
@@ -70,13 +70,12 @@ class JpaCollectionGapStoreIT extends MySqlContainerSupport {
     }
 
     @Test
-    void 열린_갭이_없으면_닫기는_아무것도_바꾸지_않는다() {
+    void 밀리초까지_같은_시작_시각으로_찾아_닫는다() {
         // given
-        store.open(TEN, "TRANSPORT");
-        store.closeOpen(TEN.plusSeconds(540));
+        store.open(TEN.plusMillis(123), "TRANSPORT");
 
         // when
-        store.closeOpen(TEN.plusSeconds(900));
+        store.close(TEN.plusMillis(123), TEN.plusSeconds(540));
 
         // then
         assertThat(gaps())
@@ -85,19 +84,34 @@ class JpaCollectionGapStoreIT extends MySqlContainerSupport {
     }
 
     @Test
-    void 열린_갭이_여럿이면_가장_최근_것만_닫는다() {
+    void 이미_닫힌_갭을_다시_닫으면_아무것도_바꾸지_않는다() {
+        // given
+        store.open(TEN, "TRANSPORT");
+        store.close(TEN, TEN.plusSeconds(540));
+
+        // when
+        store.close(TEN, TEN.plusSeconds(900));
+
+        // then
+        assertThat(gaps())
+                .singleElement()
+                .satisfies(gap -> assertThat(gap.getEndedAt()).isEqualTo(TEN.plusSeconds(540)));
+    }
+
+    @Test
+    void 열린_갭이_여럿이면_시작_시각이_같은_것만_닫는다() {
         // given
         store.open(TEN.minusSeconds(3600), "TRANSPORT");
         store.open(TEN, "API_ERROR");
 
         // when
-        store.closeOpen(TEN.plusSeconds(540));
+        store.close(TEN.minusSeconds(3600), TEN.minusSeconds(3000));
 
         // then
         assertThat(gaps())
                 .extracting(CollectionGapEntity::getStartedAt, CollectionGapEntity::getEndedAt)
                 .containsExactlyInAnyOrder(
-                        tuple(TEN.minusSeconds(3600), null), tuple(TEN, TEN.plusSeconds(540)));
+                        tuple(TEN.minusSeconds(3600), TEN.minusSeconds(3000)), tuple(TEN, null));
     }
 
     @Test
@@ -114,7 +128,7 @@ class JpaCollectionGapStoreIT extends MySqlContainerSupport {
     void 닫힌_갭만_있으면_열린_갭이_없다() {
         // given
         store.open(TEN, "TRANSPORT");
-        store.closeOpen(TEN.plusSeconds(540));
+        store.close(TEN, TEN.plusSeconds(540));
 
         // when & then
         assertThat(store.latestOpenStart()).isEmpty();

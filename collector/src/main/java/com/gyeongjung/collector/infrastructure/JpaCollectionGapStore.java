@@ -12,6 +12,8 @@ public class JpaCollectionGapStore implements CollectionGapStore {
 
     private static final String LATEST_OPEN =
             "select g from CollectionGapEntity g where g.endedAt is null order by g.startedAt desc";
+    private static final String OPEN_STARTED_AT =
+            "select g from CollectionGapEntity g where g.startedAt = :startedAt and g.endedAt is null";
     private static final String LAST_COLLECTED =
             "select max(e.polledAt) from RawPositionEventEntity e where e.polledAt < :before";
 
@@ -29,10 +31,10 @@ public class JpaCollectionGapStore implements CollectionGapStore {
                 status -> entityManager.persist(new CollectionGapEntity(startedAt, reason)));
     }
 
-    // 가장 최근에 열린 갭만 닫는다. 더 오래된 열린 행은 재시작 때 남은 것이라 시작 시 복구가 맡는다.
+    // 시작 시각은 앱 시계(밀리초)나 DB에서 읽은 값이라 DATETIME(3)과 그대로 같다.
     @Override
-    public void closeOpen(Instant endedAt) {
-        transactions.executeWithoutResult(status -> closeLatestOpen(endedAt));
+    public void close(Instant startedAt, Instant endedAt) {
+        transactions.executeWithoutResult(status -> closeStartedAt(startedAt, endedAt));
     }
 
     @Override
@@ -57,15 +59,14 @@ public class JpaCollectionGapStore implements CollectionGapStore {
                         .getSingleResult());
     }
 
-    private void closeLatestOpen(Instant endedAt) {
-        List<CollectionGapEntity> latest =
+    private void closeStartedAt(Instant startedAt, Instant endedAt) {
+        List<CollectionGapEntity> open =
                 entityManager
-                        .createQuery(LATEST_OPEN, CollectionGapEntity.class)
-                        .setMaxResults(1)
+                        .createQuery(OPEN_STARTED_AT, CollectionGapEntity.class)
+                        .setParameter("startedAt", startedAt)
                         .getResultList();
-        if (latest.isEmpty()) {
-            return;
+        for (CollectionGapEntity gap : open) {
+            gap.close(endedAt);
         }
-        latest.getFirst().close(endedAt);
     }
 }

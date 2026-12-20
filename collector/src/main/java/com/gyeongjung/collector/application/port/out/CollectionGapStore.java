@@ -7,8 +7,8 @@ public interface CollectionGapStore {
 
     void open(Instant startedAt, String reason);
 
-    // 열린 갭이 없으면 아무것도 하지 않는다.
-    void closeOpen(Instant endedAt);
+    // 재시도가 잠금이 바뀐 뒤 다른 worker의 갭을 닫지 않게 시작 시각으로 고른다. 이미 닫혔으면 할 일을 끝낸 것이다.
+    void close(Instant startedAt, Instant endedAt);
 
     // 끊긴 채 꺼져 남은 열린 갭 중 가장 최근 것의 시작 시각
     Optional<Instant> latestOpenStart();
