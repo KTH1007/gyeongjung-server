@@ -264,6 +264,24 @@ class PollingRunnerTest {
         assertThat(delay).isEqualTo(Duration.ofSeconds(90));
     }
 
+    @Test
+    void 끊김_복구가_실패하면_다음_차례에_잠금을_얻은_시각으로_다시_센다() {
+        // given
+        gaps.failOnReconcile = true;
+        gaps.lastCollectedAt = Optional.of(DAYTIME.minusSeconds(600));
+        PollingRunner runner = runnerAt(DAYTIME);
+        runner.runOnce();
+
+        // when
+        gaps.failOnReconcile = false;
+        clock.set(DAYTIME.plusSeconds(90));
+        runner.runOnce();
+
+        // then
+        assertThat(gaps.opened).containsExactly(new Opened(DAYTIME.minusSeconds(600), "RESTART"));
+        assertThat(alerts.getFirst().detail()).contains("10분째");
+    }
+
     // 첫 차례를 포함해 1 + times번 돌리고, 차례마다 90초씩 시간을 흘린다.
     private void runEvery90Seconds(PollingRunner runner, int times) {
         runner.runOnce();

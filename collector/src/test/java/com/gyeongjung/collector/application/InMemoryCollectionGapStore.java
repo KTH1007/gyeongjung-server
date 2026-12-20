@@ -36,8 +36,8 @@ class InMemoryCollectionGapStore implements CollectionGapStore {
     }
 
     @Override
-    public Optional<Instant> lastCollectedAt() {
-        return lastCollectedAt;
+    public Optional<Instant> lastCollectedBefore(Instant before) {
+        return lastCollectedAt.filter(at -> at.isBefore(before));
     }
 
     record Opened(Instant startedAt, String reason) {}

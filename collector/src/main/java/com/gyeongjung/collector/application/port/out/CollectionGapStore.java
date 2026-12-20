@@ -14,5 +14,6 @@ public interface CollectionGapStore {
     Optional<Instant> latestOpenStart();
 
     // 마지막으로 위치를 받은 시각. 새 위치만 저장해서 변화가 없던 차례는 빠진다.
-    Optional<Instant> lastCollectedAt();
+    // 잠금을 얻은 뒤 저장한 위치까지 보면 재조정을 다시 할 때 꺼져 있던 구간이 가려진다.
+    Optional<Instant> lastCollectedBefore(Instant before);
 }

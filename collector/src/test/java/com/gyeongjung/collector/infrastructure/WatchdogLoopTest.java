@@ -1,8 +1,10 @@
 package com.gyeongjung.collector.infrastructure;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -63,5 +65,36 @@ class WatchdogLoopTest {
 
         // then
         await().during(Duration.ofMillis(200)).until(() -> checks.get() == stoppedAt);
+    }
+
+    @Test
+    void 멈출_때_돌던_확인이_끝나기를_기다린다() {
+        // given
+        CountDownLatch started = new CountDownLatch(1);
+        loop =
+                new WatchdogLoop(
+                        () -> {
+                            started.countDown();
+                            spinFor(Duration.ofMillis(200));
+                            checks.incrementAndGet();
+                        },
+                        Duration.ofMillis(20),
+                        true);
+        loop.start();
+        await().until(() -> started.getCount() == 0);
+
+        // when
+        loop.stop();
+
+        // then
+        assertThat(checks.get()).isEqualTo(1);
+    }
+
+    // 중단 요청을 무시하고 끝까지 도는 확인을 흉내 낸다.
+    private static void spinFor(Duration duration) {
+        long until = System.nanoTime() + duration.toNanos();
+        while (System.nanoTime() < until) {
+            Thread.onSpinWait();
+        }
     }
 }

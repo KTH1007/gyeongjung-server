@@ -11,6 +11,8 @@ import org.springframework.context.SmartLifecycle;
 @Slf4j
 public class WatchdogLoop implements SmartLifecycle {
 
+    private static final Duration STOP_TIMEOUT = Duration.ofSeconds(1);
+
     private final Runnable check;
     private final Duration interval;
     private final boolean autoStartup;
@@ -53,6 +55,16 @@ public class WatchdogLoop implements SmartLifecycle {
         }
         running = false;
         executor.shutdownNow();
+        awaitRunningCheck();
+    }
+
+    // 돌던 확인이 멈춘 뒤에 끝나 알림을 보내지 않게 기다린다. 디스코드가 느려도 종료가 오래 막히지 않게 상한을 둔다.
+    private void awaitRunningCheck() {
+        try {
+            executor.awaitTermination(STOP_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override

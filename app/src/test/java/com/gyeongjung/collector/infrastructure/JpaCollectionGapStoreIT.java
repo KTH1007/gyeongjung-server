@@ -121,20 +121,31 @@ class JpaCollectionGapStoreIT extends MySqlContainerSupport {
     }
 
     @Test
-    void 마지막_수집_시각은_저장된_위치의_가장_늦은_수집_시각이다() {
+    void 마지막_수집_시각은_기준_전에_저장된_위치의_가장_늦은_수집_시각이다() {
         // given
         JdbcPositionEventStore positions = new JdbcPositionEventStore(jdbcTemplate);
         positions.saveNewOnly(List.of(position("1001")), TEN);
         positions.saveNewOnly(List.of(position("1002")), TEN.plusSeconds(90));
 
         // when & then
-        assertThat(store.lastCollectedAt()).contains(TEN.plusSeconds(90));
+        assertThat(store.lastCollectedBefore(TEN.plusSeconds(180))).contains(TEN.plusSeconds(90));
+    }
+
+    @Test
+    void 기준_시각_이후에_수집한_위치는_보지_않는다() {
+        // given
+        JdbcPositionEventStore positions = new JdbcPositionEventStore(jdbcTemplate);
+        positions.saveNewOnly(List.of(position("1001")), TEN);
+        positions.saveNewOnly(List.of(position("1002")), TEN.plusSeconds(90));
+
+        // when & then
+        assertThat(store.lastCollectedBefore(TEN.plusSeconds(90))).contains(TEN);
     }
 
     @Test
     void 저장된_위치가_없으면_마지막_수집_시각이_없다() {
         // when & then
-        assertThat(store.lastCollectedAt()).isEmpty();
+        assertThat(store.lastCollectedBefore(TEN)).isEmpty();
     }
 
     private static PositionEvent position(String trainNo) {

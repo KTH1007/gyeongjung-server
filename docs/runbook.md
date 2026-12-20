@@ -82,7 +82,7 @@
 - backup 로그에 `시간 상한`이 있으면 백업이 정한 시간(`BACKUP_TIMEOUT_SECONDS`, 기본 1800초) 안에 끝나지 않아 중단된 것이다. `mysqldump`가 멈췄는지(DB 상태)와 서버 밖 복사가 멈췄는지(네트워크, 버킷)를 본다. 중단돼도 다음 일정에 다시 시도하므로 이 알림은 그것도 계속 실패할 때 울린다.
 
 ### 디스코드 메시지 `[환경] WARN 수집 끊김` (#10)
-- **의미**: 운행 시간(05:30~01:00)에 5분 넘게 위치를 받지 못했다. 본문은 `HH:mm:ss부터 N분째 (원인 X)`이다. 원인: `TRANSPORT`(연결 실패, 시간 초과), `API_ERROR`(서울의 오류 응답), `MALFORMED`(응답 형식이 다름), `BUDGET`(하루 호출 한도 소진), `ERROR`(그 밖의 예외), `RESTART`(worker가 꺼져 있던 동안).
+- **의미**: 운행 시간(05:30~01:00)에 5분 넘게 위치를 받지 못했다. 본문은 `HH:mm:ss부터 N분째 (원인 X)`이다. 원인: `TRANSPORT`(연결 실패, 시간 초과), `API_ERROR`(서울의 오류 응답), `MALFORMED`(응답 형식이 다름), `BUDGET`(하루 호출 한도 소진), `ERROR`(그 밖의 예외), `RESTART`(worker가 꺼져 있던 동안), `STALL`(실패 없이 차례가 늦어짐). 기록이 DB 오류로 실패하면 다음 차례에 다시 쓰고 알림은 다시 보내지 않는다.
 - **먼저 볼 것**: `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung logs --since 15m worker | grep -E '서울 위치를 받지 못했다|수집 차례가 예상하지 못한|끊김을'`
 - **조치**: 서울 쪽 문제(`TRANSPORT`, `API_ERROR`)는 회복을 기다린다. `ERROR`는 로그의 예외로 앱 버그를 찾는다. `BUDGET`은 장부(`api_call_ledger`)와 폴링 주기를 본다. 회복되면 `INFO 수집 복구`가 오고, 끊긴 구간은 `collection_gap`에 남는다.
 
@@ -97,6 +97,10 @@
 
 ### 디스코드 메시지 `[환경] INFO 수집 복구`, `INFO 폴링 재개` (#10)
 조치는 필요 없다. 수집 복구는 끊긴 구간(`HH:mm:ss ~ HH:mm:ss (N분)`)을 알려 준다.
+
+### 디스코드 메시지 `[환경] INFO 지난 수집 끊김`, `INFO 운행 종료로 끊김 마감` (#10)
+- **지난 수집 끊김**: 끊김이 지나간 뒤에야 5분을 넘은 걸 알았다. 실패가 5분을 넘기 전에 회복했는데 성공 사이는 5분을 넘었거나, worker가 밤을 넘겨 꺼져 있다 다시 떴을 때 밤 앞 구간이다. 본문은 `HH:mm:ss ~ HH:mm:ss (N분, 원인 X)`이고 `collection_gap`에 닫힌 행으로 남는다. 이미 끝났으니 반복되는지만 본다.
+- **운행 종료로 끊김 마감**: 끊긴 채 01:00이 지나 그날 구간을 01:00에 닫았다. 05:30 뒤에도 실패하면 그날 구간으로 `WARN 수집 끊김`이 새로 온다.
 
 ### 운영 알림이 오지 않을 때 (#10)
 worker의 디스코드 전송은 재시도하지 않고, 실패하면 worker 로그에 WARN만 남긴다(HTTP 상태나 예외 종류와 알림 제목만, 주소는 남기지 않는다). `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung logs --since 1h worker | grep '디스코드 알림 실패'`로 본다. 웹훅이 비어 있으면 알림이 로그로만 간다(`docs/deploy.md`의 "Discord 웹훅" 4번으로 확인).

@@ -85,7 +85,7 @@ public final class PollingWatchdog {
         terminator.terminate();
     }
 
-    // 첫 차례가 걸려 박동이 한 번도 없으면 처음 확인한 때부터 센다.
+    // 첫 차례부터 걸리면 박동이 없어 멈춤을 영영 못 알아채서, 처음 확인한 때를 기준으로 삼는다.
     private Instant lastBeatOr(Instant now) {
         Instant beat = lastBeat;
         if (beat != null) {
@@ -97,7 +97,7 @@ public final class PollingWatchdog {
         return firstCheckAt;
     }
 
-    // 밤 전에 끝난 박동이면 05:30부터 센다(GapTracker와 같은 규칙).
+    // 밤에는 차례가 없어 박동이 멎는 게 정상이라, 밤 앞 박동이면 05:30부터 센다.
     private Instant countFrom(Instant beat, Instant now) {
         Instant restart = schedule.nextWindowStart(AppTimeZone.inKst(beat)).toInstant();
         return restart.isAfter(now) ? beat : restart;
