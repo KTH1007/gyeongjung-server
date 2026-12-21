@@ -112,7 +112,7 @@ services:
     logging: *default-logging
 
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     <<: *shared-host
     # 마운트한 설정 파일의 내용 해시(ops/config-hash.sh). 값이 바뀌면 compose가 설정이 바뀐 것으로 보고 이 서비스를 다시 만든다(#63).
     labels:
