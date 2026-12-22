@@ -7,11 +7,16 @@ import com.gyeongjung.shared.AppTimeZone;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 
 // 한 차례만 처리하고 기다릴 시간을 돌려준다. 시간을 실제로 흘리지 않고 시험하려고 반복은 부르는 쪽에 둔다.
 @Slf4j
 public final class PollingRunner {
+
+    private static final String POLL_ID = "pollId";
+    private static final int POLL_ID_LENGTH = 8;
 
     private final CollectPositionsUseCase collect;
     private final PollingSchedule schedule;
@@ -42,6 +47,17 @@ public final class PollingRunner {
 
     public Duration runOnce() {
         Instant startedAt = clock.instant();
+        // 같은 스레드가 다음 차례에도 쓰여서, 지우지 않으면 이 차례의 ID가 다음 로그에 남는다.
+        MDC.put(POLL_ID, newPollId());
+        try {
+            pollSafely(startedAt);
+        } finally {
+            MDC.remove(POLL_ID);
+        }
+        return pacer.delayAfter(startedAt, clock.instant());
+    }
+
+    private void pollSafely(Instant startedAt) {
         try {
             pollIfAllowed(startedAt);
         } catch (PositionSourceException e) {
@@ -52,7 +68,10 @@ public final class PollingRunner {
             log.error("수집 차례가 예상하지 못한 오류로 끝났다", e);
             recordFailure(startedAt, "ERROR");
         }
-        return pacer.delayAfter(startedAt, clock.instant());
+    }
+
+    private static String newPollId() {
+        return UUID.randomUUID().toString().substring(0, POLL_ID_LENGTH);
     }
 
     // 잠금을 예산보다 먼저 봐야 대기 중인 worker가 예산을 쓰지 않는다.
