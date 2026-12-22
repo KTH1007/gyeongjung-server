@@ -18,6 +18,27 @@
 - **타깃 상태**: Prometheus가 worker, node, prometheus와 blackbox(이름이 `-probe`나 `tls-expiry`로 끝나는 것)를 수집하는지(1이 정상). `mysql-probe`가 1인 것은 blackbox가 응답한다는 뜻이고 MySQL이 살아 있다는 뜻이 아니다.
 - **대시보드에 없는 것**: 컨테이너별 메모리와 재시작, nginx와 MySQL 지표, 백업 경과 시간 패널. 컨테이너가 메모리 한도에 닿았는지는 서버에서 `docker stats --no-stream`, 재시작 횟수는 `docker inspect -f '{{.RestartCount}}' <컨테이너>`, 지난 강제 종료(OOM)는 관리자 계정에서 `sudo dmesg -T | grep 'Memory cgroup out of memory'`로 본다(커널 시각이 몇 분 어긋날 수 있으니 재시작 시각과 맞춰 본다). `docker events`는 최근 256개만 기억하고 헬스체크 이벤트가 몇 분 만에 밀어내서 지난 OOM을 찾는 데는 쓸 수 없다.
 
+## 수집기 지표와 SLI 후보 (#11)
+목표값(SLO)은 정하지 않았다. #15에서 24시간 넘게 수집한 실측으로 정한다.
+
+| 후보 | 뜻 | 보는 곳 |
+|---|---|---|
+| 신선도 | 운행 시간 중 마지막 성공 뒤 120초 미만인 비율 | 아래 식 1 |
+| 폴링 성공률 | 서울을 부른 것 중 응답을 받은 비율(`no_data` 포함) | 아래 식 2 |
+| 끊김 합계 | 5분 넘게 끊긴 시간의 합 | `collection_gap` |
+
+```promql
+# 1. 신선도 (hour()는 UTC라서 KST 05:30~01:00이 20:30~16:00이다)
+avg_over_time(((time() - collector_last_success_timestamp_seconds < bool 120) and on() (hour() < 16 or hour() > 20 or (hour() == 20 and minute() >= 30)))[1d:1m])
+
+# 2. 폴링 성공률
+sum(increase(collector_poll_total{result=~"success|no_data"}[1d])) / sum(increase(collector_poll_total[1d]))
+```
+
+- 간격이 가장 길 때 90초라서, 한 번만 실패해도 120초를 넘는다.
+- worker가 꺼져 있으면 지표가 없어 1과 2에 잡히지 않는다. 꺼진 시간은 끊김 합계로 본다.
+- 하루 예산을 다 써서 부르지 않은 차례는 2에 들어가지 않는다. 1과 끊김 합계에는 잡힌다.
+
 ## 알림별 대응
 
 ### JVM 힙 사용률 85% 초과 (`jvm-heap-high`, 5분 지속)
