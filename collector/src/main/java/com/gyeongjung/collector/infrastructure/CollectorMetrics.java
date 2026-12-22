@@ -9,8 +9,10 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import lombok.extern.slf4j.Slf4j;
 
-// 수집 결과를 Prometheus 지표로 내보낸다. /actuator/prometheus에 collector_* 이름으로 나온다.
+@Slf4j
 public final class CollectorMetrics implements PollMetrics {
 
     private static final double MILLIS_PER_SECOND = 1000.0;
@@ -24,6 +26,8 @@ public final class CollectorMetrics implements PollMetrics {
     private final Clock clock;
     // 0이면 "아주 오래전에 성공"으로 읽혀 기동 직후 알림이 잘못 울릴 수 있어 첫 성공 전에는 NaN으로 둔다.
     private volatile double lastSuccessSeconds = Double.NaN;
+    // 지표를 읽을 때 조회하면 DB가 멈춘 동안 worker 지표가 통째로 사라져서, 서울을 부를 때 읽어 둔다.
+    private volatile DailyCalls dailyCalls;
 
     public CollectorMetrics(MeterRegistry registry, ApiCallLedger ledger, Clock clock) {
         this.ledger = ledger;
@@ -62,16 +66,39 @@ public final class CollectorMetrics implements PollMetrics {
         eventsNew.increment(result.stored());
         rowsSkipped.increment(result.skipped());
         lastSuccessSeconds = fetchedAt.toEpochMilli() / MILLIS_PER_SECOND;
+        readDailyCalls();
     }
 
     @Override
     public void recordFailed() {
         failure.increment();
+        readDailyCalls();
     }
 
-    // 장부가 진짜 값이라 재시작, 자정, 대기 worker에서도 맞다.
+    private void readDailyCalls() {
+        LocalDate today = kstToday();
+        try {
+            dailyCalls = new DailyCalls(today, ledger.callsOn(today));
+        } catch (RuntimeException e) {
+            // 지표 때문에 수집이 실패로 끝나면 안 된다.
+            dailyCalls = null;
+            log.warn("오늘 호출 수를 읽지 못했다 ({})", e.toString());
+        }
+    }
+
     private double callsToday() {
-        return ledger.callsOn(AppTimeZone.inKst(clock.instant()).toLocalDate());
+        DailyCalls read = dailyCalls;
+        if (read == null) {
+            return Double.NaN;
+        }
+        if (!read.kstDate().equals(kstToday())) {
+            return 0;
+        }
+        return read.calls();
+    }
+
+    private LocalDate kstToday() {
+        return AppTimeZone.inKst(clock.instant()).toLocalDate();
     }
 
     private static Counter pollCounter(MeterRegistry registry, String result) {
@@ -80,4 +107,6 @@ public final class CollectorMetrics implements PollMetrics {
                 .description("서울 API를 부른 횟수(결과별)")
                 .register(registry);
     }
+
+    private record DailyCalls(LocalDate kstDate, int calls) {}
 }
