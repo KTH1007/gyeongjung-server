@@ -137,6 +137,25 @@ class CollectPositionsUseCaseTest {
         assertThat(metrics.polled()).isEmpty();
     }
 
+    @Test
+    void 저장_실패도_실패로_남기고_예외는_그대로_던진다() {
+        // given
+        CollectPositionsUseCase failing =
+                new CollectPositionsUseCase(
+                        () -> new PositionSnapshot(NOW, List.of(), 0),
+                        (events, polledAt) -> {
+                            throw new IllegalStateException("DB 연결 실패");
+                        },
+                        published::add,
+                        TransactionOperations.withoutTransaction(),
+                        metrics);
+
+        // when & then
+        assertThatThrownBy(failing::collectOnce).isInstanceOf(IllegalStateException.class);
+        assertThat(metrics.failures()).isEqualTo(1);
+        assertThat(metrics.polled()).isEmpty();
+    }
+
     private CollectPositionsUseCase useCaseWith(PositionSource source) {
         return new CollectPositionsUseCase(
                 source, store, published::add, TransactionOperations.withoutTransaction(), metrics);

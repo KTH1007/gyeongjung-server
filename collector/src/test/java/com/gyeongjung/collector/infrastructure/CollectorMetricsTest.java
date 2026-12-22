@@ -4,11 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.gyeongjung.collector.application.CollectResult;
 import com.gyeongjung.collector.application.port.out.ApiCallLedger;
+import com.gyeongjung.shared.MutableClock;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -21,8 +20,8 @@ class CollectorMetricsTest {
 
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final FakeLedger ledger = new FakeLedger();
-    private final CollectorMetrics metrics =
-            new CollectorMetrics(registry, ledger, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final MutableClock clock = new MutableClock(NOW);
+    private final CollectorMetrics metrics = new CollectorMetrics(registry, ledger, clock);
 
     @Test
     void 시작하면_결과별_호출_수가_0으로_보인다() {
@@ -80,17 +79,73 @@ class CollectorMetricsTest {
         ledger.calls.put(LocalDate.parse("2026-12-20"), 900);
         ledger.calls.put(LocalDate.parse("2026-12-21"), 3);
 
+        // when
+        metrics.recordFailed();
+
         // then
         assertThat(callsToday()).isEqualTo(3);
     }
 
     @Test
+    void 첫_호출_전에는_오늘_호출_수가_NaN이다() {
+        // then
+        assertThat(callsToday()).isNaN();
+    }
+
+    // DB가 멈췄을 때 조회를 기다리면 Prometheus가 worker 지표를 통째로 못 받는다.
+    @Test
+    void 지표를_읽을_때는_장부를_조회하지_않는다() {
+        // given
+        metrics.recordPolled(new CollectResult(26, 20, 0), FETCHED_AT);
+        int readsAfterPoll = ledger.reads;
+
+        // when
+        callsToday();
+        callsToday();
+
+        // then
+        assertThat(ledger.reads).isEqualTo(readsAfterPoll);
+    }
+
+    @Test
+    void KST_날짜가_바뀌면_오늘_호출_수는_0이다() {
+        // given
+        ledger.calls.put(LocalDate.parse("2026-12-21"), 3);
+        metrics.recordPolled(new CollectResult(26, 20, 0), FETCHED_AT);
+
+        // when
+        clock.set(Instant.parse("2026-12-21T15:00:00Z"));
+
+        // then
+        assertThat(callsToday()).isZero();
+    }
+
+    @Test
     void 장부를_못_읽으면_오늘_호출_수는_NaN이다() {
         // given
+        ledger.calls.put(LocalDate.parse("2026-12-21"), 3);
+        metrics.recordFailed();
         ledger.failing = true;
+
+        // when
+        metrics.recordFailed();
 
         // then
         assertThat(callsToday()).isNaN();
+    }
+
+    @Test
+    void 장부를_못_읽어도_수집_결과는_그대로_센다() {
+        // given
+        ledger.failing = true;
+
+        // when
+        metrics.recordPolled(new CollectResult(26, 20, 0), FETCHED_AT);
+        metrics.recordFailed();
+
+        // then
+        assertThat(polls("success")).isEqualTo(1);
+        assertThat(polls("failure")).isEqualTo(1);
     }
 
     private double polls(String result) {
@@ -108,6 +163,7 @@ class CollectorMetricsTest {
     private static final class FakeLedger implements ApiCallLedger {
         private final Map<LocalDate, Integer> calls = new HashMap<>();
         private boolean failing;
+        private int reads;
 
         @Override
         public boolean tryIncrement(LocalDate kstDate, int limit, Instant now) {
@@ -116,6 +172,7 @@ class CollectorMetricsTest {
 
         @Override
         public int callsOn(LocalDate kstDate) {
+            reads++;
             if (failing) {
                 throw new IllegalStateException("DB 연결 실패");
             }
