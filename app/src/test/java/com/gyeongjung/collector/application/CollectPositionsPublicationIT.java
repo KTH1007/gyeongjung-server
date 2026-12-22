@@ -7,9 +7,12 @@ import com.gyeongjung.collector.PositionCollected;
 import com.gyeongjung.collector.PositionEvent;
 import com.gyeongjung.collector.application.port.out.PositionSnapshot;
 import com.gyeongjung.collector.application.port.out.PositionSource;
+import com.gyeongjung.collector.infrastructure.CollectorMetrics;
+import com.gyeongjung.collector.infrastructure.JdbcApiCallLedger;
 import com.gyeongjung.collector.infrastructure.JdbcPositionEventStore;
 import com.gyeongjung.collector.infrastructure.ReplayPositionSource;
 import com.gyeongjung.shared.MySqlContainerSupport;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -140,7 +143,14 @@ class CollectPositionsPublicationIT extends MySqlContainerSupport {
                 ApplicationEventPublisher events,
                 TransactionOperations transactions) {
             return new CollectPositionsUseCase(
-                    source, new JdbcPositionEventStore(jdbc), events, transactions);
+                    source,
+                    new JdbcPositionEventStore(jdbc),
+                    events,
+                    transactions,
+                    new CollectorMetrics(
+                            new SimpleMeterRegistry(),
+                            new JdbcApiCallLedger(jdbc),
+                            Clock.systemUTC()));
         }
 
         @Bean

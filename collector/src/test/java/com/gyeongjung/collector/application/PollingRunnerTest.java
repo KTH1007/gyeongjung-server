@@ -297,7 +297,8 @@ class PollingRunnerTest {
                         source,
                         new InMemoryPositionEventStore(),
                         event -> {},
-                        TransactionOperations.withoutTransaction());
+                        TransactionOperations.withoutTransaction(),
+                        new InMemoryPollMetrics());
         clock.set(now);
         return new PollingRunner(
                 collect,

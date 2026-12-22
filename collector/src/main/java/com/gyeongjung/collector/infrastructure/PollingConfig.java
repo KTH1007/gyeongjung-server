@@ -8,6 +8,7 @@ import com.gyeongjung.collector.application.PollingRunner;
 import com.gyeongjung.collector.application.PollingWatchdog;
 import com.gyeongjung.collector.application.port.out.PositionSource;
 import com.gyeongjung.ops.OpsNotifier;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.Duration;
@@ -32,13 +33,19 @@ class PollingConfig {
     private static final Duration WATCHDOG_INTERVAL = Duration.ofSeconds(30);
 
     @Bean
+    CollectorMetrics collectorMetrics(MeterRegistry registry, JdbcTemplate jdbc, Clock clock) {
+        return new CollectorMetrics(registry, new JdbcApiCallLedger(jdbc), clock);
+    }
+
+    @Bean
     CollectPositionsUseCase collectPositionsUseCase(
             PositionSource source,
             JdbcTemplate jdbc,
             ApplicationEventPublisher events,
-            TransactionOperations transactions) {
+            TransactionOperations transactions,
+            CollectorMetrics metrics) {
         return new CollectPositionsUseCase(
-                source, new JdbcPositionEventStore(jdbc), events, transactions);
+                source, new JdbcPositionEventStore(jdbc), events, transactions, metrics);
     }
 
     @Bean
