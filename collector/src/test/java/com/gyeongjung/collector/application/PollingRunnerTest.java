@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.transaction.support.TransactionOperations;
 
 class PollingRunnerTest {
@@ -126,6 +127,42 @@ class PollingRunnerTest {
 
         // then
         assertThat(delay).isEqualTo(Duration.ofSeconds(90));
+    }
+
+    @Test
+    void 수집하는_동안_MDC에_pollId가_있고_차례가_끝나면_지운다() {
+        // when
+        runnerAt(DAYTIME).runOnce();
+
+        // then
+        assertThat(source.pollIds).singleElement().asString().matches("[0-9a-f]{8}");
+        assertThat(MDC.get("pollId")).isNull();
+    }
+
+    @Test
+    void 차례마다_다른_pollId를_쓴다() {
+        // given
+        PollingRunner runner = runnerAt(DAYTIME);
+        runner.runOnce();
+
+        // when
+        runner.runOnce();
+
+        // then
+        assertThat(source.pollIds).hasSize(2).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void 수집이_실패해도_차례가_끝나면_pollId를_지운다() {
+        // given
+        source.failNext(new IllegalStateException("DB 연결 실패"));
+
+        // when
+        runnerAt(DAYTIME).runOnce();
+
+        // then
+        assertThat(source.pollIds).hasSize(1);
+        assertThat(MDC.get("pollId")).isNull();
     }
 
     @Test
@@ -310,6 +347,7 @@ class PollingRunnerTest {
 
     private static final class CountingSource implements PositionSource {
         int calls;
+        final List<String> pollIds = new ArrayList<>();
         private RuntimeException nextFailure;
         private RuntimeException alwaysFailure;
 
@@ -329,6 +367,7 @@ class PollingRunnerTest {
         @Override
         public PositionSnapshot fetch() {
             calls++;
+            pollIds.add(MDC.get("pollId"));
             if (nextFailure != null) {
                 RuntimeException failure = nextFailure;
                 nextFailure = null;
