@@ -1,9 +1,12 @@
 package com.gyeongjung.collector.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.gyeongjung.collector.PositionCollected;
 import com.gyeongjung.collector.application.port.out.PositionSnapshot;
+import com.gyeongjung.collector.application.port.out.PositionSource;
+import com.gyeongjung.collector.application.port.out.PositionSourceException;
 import com.gyeongjung.collector.infrastructure.ReplayPositionSource;
 import java.time.Clock;
 import java.time.Instant;
@@ -22,13 +25,12 @@ class CollectPositionsUseCaseTest {
 
     private final InMemoryPositionEventStore store = new InMemoryPositionEventStore();
     private final List<Object> published = new ArrayList<>();
+    private final InMemoryPollMetrics metrics = new InMemoryPollMetrics();
     private final CollectPositionsUseCase useCase =
-            new CollectPositionsUseCase(
+            useCaseWith(
                     new ReplayPositionSource(
-                            new ClassPathResource("replay/seoul-position-2026-11-10.jsonl"), CLOCK),
-                    store,
-                    published::add,
-                    TransactionOperations.withoutTransaction());
+                            new ClassPathResource("replay/seoul-position-2026-11-10.jsonl"),
+                            CLOCK));
 
     @Test
     void 스냅샷_40개를_수집하면_고유_위치_396개를_저장한다() {
@@ -87,12 +89,7 @@ class CollectPositionsUseCaseTest {
     @Test
     void 빈_스냅샷이면_저장도_발행도_하지_않는다() {
         // given
-        CollectPositionsUseCase empty =
-                new CollectPositionsUseCase(
-                        () -> new PositionSnapshot(NOW, List.of(), 0),
-                        store,
-                        published::add,
-                        TransactionOperations.withoutTransaction());
+        CollectPositionsUseCase empty = useCaseWith(() -> new PositionSnapshot(NOW, List.of(), 0));
 
         // when
         CollectResult result = empty.collectOnce();
@@ -101,6 +98,48 @@ class CollectPositionsUseCaseTest {
         assertThat(result).isEqualTo(new CollectResult(0, 0, 0));
         assertThat(store.count()).isZero();
         assertThat(published).isEmpty();
+    }
+
+    @Test
+    void 위치를_받으면_결과와_응답_시각을_지표로_남긴다() {
+        // when
+        CollectResult result = useCase.collectOnce();
+
+        // then
+        assertThat(metrics.polled()).containsExactly(result);
+        assertThat(metrics.lastFetchedAt()).isEqualTo(NOW);
+        assertThat(metrics.failures()).isZero();
+    }
+
+    @Test
+    void 빈_응답도_부른_결과로_남긴다() {
+        // given
+        CollectPositionsUseCase empty = useCaseWith(() -> new PositionSnapshot(NOW, List.of(), 0));
+
+        // when
+        empty.collectOnce();
+
+        // then
+        assertThat(metrics.polled()).containsExactly(new CollectResult(0, 0, 0));
+    }
+
+    @Test
+    void 서울_실패는_실패로_남기고_예외는_그대로_던진다() {
+        // given
+        CollectPositionsUseCase failing =
+                useCaseWith(() -> {
+                    throw PositionSourceException.transport("시간 초과", null);
+                });
+
+        // when & then
+        assertThatThrownBy(failing::collectOnce).isInstanceOf(PositionSourceException.class);
+        assertThat(metrics.failures()).isEqualTo(1);
+        assertThat(metrics.polled()).isEmpty();
+    }
+
+    private CollectPositionsUseCase useCaseWith(PositionSource source) {
+        return new CollectPositionsUseCase(
+                source, store, published::add, TransactionOperations.withoutTransaction(), metrics);
     }
 
     private int collect(int times) {

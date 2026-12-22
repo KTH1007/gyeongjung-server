@@ -9,6 +9,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.gyeongjung.collector.PositionEvent;
 import com.gyeongjung.collector.application.CollectPositionsUseCase;
 import com.gyeongjung.shared.MySqlContainerSupport;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -46,7 +47,11 @@ class JdbcPositionEventStoreIT extends MySqlContainerSupport {
                         new ReplayPositionSource(new ClassPathResource(RECORDING), CLOCK),
                         store,
                         event -> {},
-                        TransactionOperations.withoutTransaction());
+                        TransactionOperations.withoutTransaction(),
+                        new CollectorMetrics(
+                                new SimpleMeterRegistry(),
+                                new JdbcApiCallLedger(jdbcTemplate),
+                                CLOCK));
         logs.start();
         ((Logger) LoggerFactory.getLogger(JdbcPositionEventStore.class)).addAppender(logs);
     }
