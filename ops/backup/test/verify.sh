@@ -133,6 +133,25 @@ after_file=$(newest_backup)
 if [ "$code" -ne 0 ] && [ "$(hooks)" -gt "$hooks_before" ] && tail -1 "$HOOKS" | grep -q "보관 정리 실패"; then pass "보관 정리가 실패하면 알림이 오고 종료 코드가 0이 아니다"; else fail "보관 정리 실패가 조용히 지나갔다 (종료 ${code}): $(tail -1 "$HOOKS")"; fi
 if [ -n "$after_file" ] && [ "$after_file" != "$before_file" ] && box test -e "/tmp/offsite-retention/${after_file##*/}"; then pass "보관 정리가 실패해도 새 백업은 저장되고 서버 밖으로도 복사된다"; else fail "보관 정리 실패 때 새 백업이 없거나 서버 밖 복사가 빠졌다 (${before_file} → ${after_file})"; fi
 
+echo "[6b] 합계 용량 상한"
+CAP=/tmp/cap
+cap_backup() { sleep 1; $DC exec -T -e BACKUP_DIR="$CAP" "$@" backup /ops/backup/backup.sh >/dev/null 2>&1; }
+cap_files() { box sh -c "cd $CAP && ls -1 gyeongjung-*.sql.gz" | tr -d '\r'; }
+# 1MB짜리 어제 백업 6개. 14일이 안 지나서 보관 기간으로는 지워지지 않는다
+box sh -c "mkdir -p $CAP && cd $CAP && for d in 1 2 3 4 5 6; do truncate -s 1M gyeongjung-2000010\$d-000000.sql.gz; done && touch -d '1 day ago' gyeongjung-*.sql.gz"
+cap_backup
+if [ "$(cap_files | wc -l | tr -d ' ')" -eq 7 ]; then pass "합계가 상한 안이면 지우지 않는다"; else fail "상한 안인데 지워졌다: $(cap_files | tr '\n' ' ')"; fi
+cap_backup -e BACKUP_MAX_TOTAL_BYTES=4500000
+if [ "$(cap_files | head -1)" = gyeongjung-20000103-000000.sql.gz ] && [ "$(cap_files | wc -l | tr -d ' ')" -eq 6 ]; then pass "상한을 넘으면 오래된 것부터 상한 안이 될 때까지만 지운다"; else fail "4.5MB 상한에서 남은 파일이 다르다: $(cap_files | tr '\n' ' ')"; fi
+cap_backup -e BACKUP_MAX_TOTAL_BYTES=1
+if [ "$(cap_files | head -1)" = gyeongjung-20000106-000000.sql.gz ] && [ "$(cap_files | wc -l | tr -d ' ')" -eq 4 ]; then pass "상한보다 커도 최신 4개는 남긴다"; else fail "최신 4개가 남지 않았다: $(cap_files | tr '\n' ' ')"; fi
+# 숫자가 아닌 상한을 잘못 비교하면 백업을 지워 버릴 수 있다
+hooks_before=$(hooks)
+cap_backup -e BACKUP_MAX_TOTAL_BYTES=abc -e OFFSITE_URL=/tmp/offsite-cap; code=$?
+if [ "$code" -ne 0 ] && [ "$(hooks)" -gt "$hooks_before" ] && tail -1 "$HOOKS" | grep -q "용량 정리 실패"; then pass "용량 정리가 실패하면 알림이 오고 종료 코드가 0이 아니다"; else fail "용량 정리 실패가 조용히 지나갔다 (종료 ${code}): $(tail -1 "$HOOKS")"; fi
+newest=$(cap_files | tail -1)
+if [ "$(cap_files | wc -l | tr -d ' ')" -eq 5 ] && box test -e "/tmp/offsite-cap/${newest}"; then pass "용량 정리가 실패해도 기존 백업은 그대로이고 새 백업은 서버 밖으로도 복사된다"; else fail "용량 정리 실패 때 백업이 지워졌거나 서버 밖 복사가 빠졌다: $(cap_files | tr '\n' ' ')"; fi
+
 echo "[7] 서버 밖 복사"
 out=$(box /ops/backup/backup.sh 2>&1)
 if echo "$out" | grep -q "서버 밖 복사 건너뜀" && [ "$(box sh -c 'ls /offsite | wc -l' | tr -d '[:space:]')" -eq 0 ] 2>/dev/null; then pass "OFFSITE_URL이 비어 있으면 건너뛴다"; else fail "비어 있는데 건너뛰지 않았다: $(echo "$out" | tail -2)"; fi
