@@ -44,15 +44,19 @@ fail() {
 
 # 합계가 상한을 넘으면 오래된 백업부터 지운다. 이름이 UTC 시각이라 이름의 역순이 최신순이다.
 prune_over_limit() {
-    # 숫자가 아니면 아래 비교가 항상 거짓이 되어 최신 4개만 남기고 다 지운다.
-    [[ "$MAX_TOTAL_BYTES" =~ ^[0-9]+$ ]] || return 1
+    # 숫자가 아니거나 bash가 다룰 수 없게 크면 아래 비교가 항상 거짓이 되어 최신 4개만 남기고 다 지운다.
+    [[ "$MAX_TOTAL_BYTES" =~ ^[0-9]{1,15}$ ]] || return 1
     local total=0 count=0 file bytes
     for file in $(ls -1r "$BACKUP_DIR"/gyeongjung-*.sql.gz); do
-        bytes=$(stat -c %s "$file") || return 1
+        if ! bytes=$(stat -c %s "$file"); then
+            # 동시에 도는 다른 백업이 먼저 지운 것이면 실패가 아니다. 실패로 끝나면 배포가 멈춘다.
+            [ -e "$file" ] && return 1
+            continue
+        fi
         total=$((total + bytes))
         count=$((count + 1))
         if [ "$count" -le "$KEEP_NEWEST" ] || [ "$total" -le "$MAX_TOTAL_BYTES" ]; then continue; fi
-        rm "$file" || return 1
+        rm -f "$file" || return 1
         log "합계 상한(${MAX_TOTAL_BYTES} bytes)을 넘어 삭제: ${file##*/}"
     done
 }
@@ -93,7 +97,8 @@ metrics_tmp="${METRICS_DIR}/.backup.prom.$$"
 # 새 백업이 확인된 뒤에만 오래된 것을 지운다. 이름 규칙에 맞는 파일만 지운다.
 # 정리가 실패해도 이미 저장한 새 백업과 서버 밖 복사는 그대로 하고, 알린 뒤 마지막에 0이 아닌 코드로 끝낸다.
 exit_code=0
-deleted=$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'gyeongjung-*.sql.gz' -mtime +"$RETENTION_DAYS" -print -delete | wc -l); retention_code=$?
+# 동시에 도는 다른 백업이 먼저 지운 파일은 오류로 보지 않는다.
+deleted=$(find "$BACKUP_DIR" -maxdepth 1 -ignore_readdir_race -type f -name 'gyeongjung-*.sql.gz' -mtime +"$RETENTION_DAYS" -print -delete | wc -l); retention_code=$?
 if [ "$retention_code" -eq 0 ]; then
     log "보관 기간(${RETENTION_DAYS}일)이 지난 백업 ${deleted}개 삭제"
 else

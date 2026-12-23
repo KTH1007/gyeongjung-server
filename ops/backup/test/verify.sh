@@ -141,16 +141,23 @@ cap_files() { box sh -c "cd $CAP && ls -1 gyeongjung-*.sql.gz" | tr -d '\r'; }
 box sh -c "mkdir -p $CAP && cd $CAP && for d in 1 2 3 4 5 6; do truncate -s 1M gyeongjung-2000010\$d-000000.sql.gz; done && touch -d '1 day ago' gyeongjung-*.sql.gz"
 cap_backup
 if [ "$(cap_files | wc -l | tr -d ' ')" -eq 7 ]; then pass "합계가 상한 안이면 지우지 않는다"; else fail "상한 안인데 지워졌다: $(cap_files | tr '\n' ' ')"; fi
-cap_backup -e BACKUP_MAX_TOTAL_BYTES=4500000
-if [ "$(cap_files | head -1)" = gyeongjung-20000103-000000.sql.gz ] && [ "$(cap_files | wc -l | tr -d ' ')" -eq 6 ]; then pass "상한을 넘으면 오래된 것부터 상한 안이 될 때까지만 지운다"; else fail "4.5MB 상한에서 남은 파일이 다르다: $(cap_files | tr '\n' ' ')"; fi
-cap_backup -e BACKUP_MAX_TOTAL_BYTES=1
-if [ "$(cap_files | head -1)" = gyeongjung-20000106-000000.sql.gz ] && [ "$(cap_files | wc -l | tr -d ' ')" -eq 4 ]; then pass "상한보다 커도 최신 4개는 남긴다"; else fail "최신 4개가 남지 않았다: $(cap_files | tr '\n' ' ')"; fi
+cap_backup -e BACKUP_MAX_TOTAL_BYTES=4500000; code=$?
+if [ "$code" -eq 0 ] && [ "$(cap_files | head -1)" = gyeongjung-20000103-000000.sql.gz ] && [ "$(cap_files | wc -l | tr -d ' ')" -eq 6 ]; then pass "상한을 넘으면 오래된 것부터 상한 안이 될 때까지만 지운다"; else fail "4.5MB 상한에서 남은 파일이 다르거나 실패로 끝났다 (종료 ${code}): $(cap_files | tr '\n' ' ')"; fi
+cap_backup -e BACKUP_MAX_TOTAL_BYTES=1; code=$?
+if [ "$code" -eq 0 ] && [ "$(cap_files | head -1)" = gyeongjung-20000106-000000.sql.gz ] && [ "$(cap_files | wc -l | tr -d ' ')" -eq 4 ]; then pass "상한보다 커도 최신 4개는 남긴다"; else fail "최신 4개가 남지 않았거나 실패로 끝났다 (종료 ${code}): $(cap_files | tr '\n' ' ')"; fi
 # 숫자가 아닌 상한을 잘못 비교하면 백업을 지워 버릴 수 있다
 hooks_before=$(hooks)
 cap_backup -e BACKUP_MAX_TOTAL_BYTES=abc -e OFFSITE_URL=/tmp/offsite-cap; code=$?
 if [ "$code" -ne 0 ] && [ "$(hooks)" -gt "$hooks_before" ] && tail -1 "$HOOKS" | grep -q "용량 정리 실패"; then pass "용량 정리가 실패하면 알림이 오고 종료 코드가 0이 아니다"; else fail "용량 정리 실패가 조용히 지나갔다 (종료 ${code}): $(tail -1 "$HOOKS")"; fi
 newest=$(cap_files | tail -1)
 if [ "$(cap_files | wc -l | tr -d ' ')" -eq 5 ] && box test -e "/tmp/offsite-cap/${newest}"; then pass "용량 정리가 실패해도 기존 백업은 그대로이고 새 백업은 서버 밖으로도 복사된다"; else fail "용량 정리 실패 때 백업이 지워졌거나 서버 밖 복사가 빠졌다: $(cap_files | tr '\n' ' ')"; fi
+cap_backup -e BACKUP_MAX_TOTAL_BYTES=99999999999999999999; code=$?
+if [ "$code" -ne 0 ] && [ "$(cap_files | wc -l | tr -d ' ')" -eq 6 ]; then pass "상한이 너무 큰 수여도 백업을 지우지 않는다"; else fail "너무 큰 상한에서 백업이 지워졌다 (종료 ${code}): $(cap_files | tr '\n' ' ')"; fi
+# rm이 항상 실패하는 가짜로 바꿔, 못 지운 것이 삭제로 기록되고 성공으로 끝나지 않는지 본다
+box sh -c 'mkdir -p /tmp/fakerm && printf "#!/bin/sh\nexit 1\n" > /tmp/fakerm/rm && chmod +x /tmp/fakerm/rm'
+hooks_before=$(hooks)
+cap_backup -e BACKUP_MAX_TOTAL_BYTES=1 -e PATH="/tmp/fakerm:$(box sh -c 'echo $PATH' | tr -d '\r')"; code=$?
+if [ "$code" -ne 0 ] && [ "$(hooks)" -gt "$hooks_before" ] && tail -1 "$HOOKS" | grep -q "용량 정리 실패" && [ "$(cap_files | wc -l | tr -d ' ')" -eq 7 ]; then pass "지우지 못하면 알림이 오고 종료 코드가 0이 아니다"; else fail "지우기 실패가 조용히 지나갔다 (종료 ${code}): $(cap_files | tr '\n' ' ')"; fi
 
 echo "[7] 서버 밖 복사"
 out=$(box /ops/backup/backup.sh 2>&1)
