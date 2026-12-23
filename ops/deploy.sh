@@ -24,9 +24,10 @@ export COMPOSE_PROJECT_NAME=gyeongjung
 
 poll=${DEPLOY_POLL_SECONDS:-5}
 health_attempts=${HEALTH_ATTEMPTS:-36}
-# 재시도 창 (시도 횟수 - 1) x poll은 Prometheus 수집 주기(15초)의 세 배로 잡는다. 새 worker가 뜨는 중에 수집이 한 번 실패하면
-# 다음 수집까지 한 주기, 그 수집의 timeout, 여유 한 번이 필요하다. 수집 주기와 맞는지는 DeployScriptTest가 확인한다.
-smoke_attempts=${SMOKE_ATTEMPTS:-10}
+# 재시도 창 (시도 횟수 - 1) x poll은 Prometheus 수집 주기(15초)의 세 배 이상으로 잡는다. 새 worker가 뜨는 중에 수집이 한 번 실패하면
+# 다음 수집까지 한 주기, 그 수집의 timeout, 여유 한 번이 필요하다. 새 worker의 첫 서울 호출이 일시적으로 실패하면 다음 호출을
+# 봐야 해서 가장 긴 호출 간격(90초)보다도 길어야 한다. 둘 다 DeployScriptTest가 확인한다.
+smoke_attempts=${SMOKE_ATTEMPTS:-20}
 smoke_command=${SMOKE_COMMAND:-ops/smoke.sh}
 prune_command=${PRUNE_COMMAND:-ops/prune-images.sh}
 rolling_command=${ROLLING_COMMAND:-ops/rolling.sh}

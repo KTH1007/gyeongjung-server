@@ -2,18 +2,26 @@ package com.gyeongjung;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.gyeongjung.collector.PollingSchedule;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.yaml.snakeyaml.LoaderOptions;
@@ -320,6 +328,21 @@ class DeployScriptTest {
                         "스모크 재시도 창(초) = (%d - 1) x %d, 수집 주기 %d초의 세 배 이상이어야 한다",
                         attempts, pollSeconds, scrapeSeconds)
                 .isGreaterThanOrEqualTo(3 * scrapeSeconds);
+    }
+
+    // 새 worker의 첫 수집이 일시적으로 실패하면 다음 수집은 한 간격 뒤다. 그 전에 재시도가 끝나면 정상 배포가 되돌려진다.
+    @Test
+    void 스모크_재시도_창은_가장_긴_수집_간격보다_길다() throws IOException {
+        // given
+        String deployScript = Files.readString(RepositoryFiles.root().resolve("ops/deploy.sh"));
+        int attempts = scriptDefault(deployScript, "SMOKE_ATTEMPTS");
+        int pollSeconds = scriptDefault(deployScript, "DEPLOY_POLL_SECONDS");
+
+        // when
+        Duration window = Duration.ofSeconds((long) (attempts - 1) * pollSeconds);
+
+        // then
+        assertThat(window).isGreaterThan(longestPollingInterval());
     }
 
     @Test
@@ -955,5 +978,15 @@ class DeployScriptTest {
         assertThat(file.toFile().setExecutable(true))
                 .as("가짜 %s를 실행 가능하게 만든다", file.getFileName())
                 .isTrue();
+    }
+
+    private static Duration longestPollingInterval() {
+        PollingSchedule schedule = new PollingSchedule();
+        ZonedDateTime midnight = LocalDate.of(2026, 12, 23).atStartOfDay(ZoneId.of("Asia/Seoul"));
+        return IntStream.range(0, 24 * 60)
+                .mapToObj(minute -> schedule.intervalAt(midnight.plusMinutes(minute)))
+                .flatMap(Optional::stream)
+                .max(Comparator.naturalOrder())
+                .orElseThrow();
     }
 }
