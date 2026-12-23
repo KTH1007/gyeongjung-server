@@ -25,6 +25,8 @@ class SmokeCollectorCheckTest {
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private static final ZonedDateTime NOON = ZonedDateTime.of(2026, 12, 22, 12, 0, 0, 0, KST);
 
+    private static final String BUDGET_LOG = "WARN 하루 호출 예산(950회)을 다 써서 KST 자정까지 부르지 않는다\n";
+
     // 수집 말고 다른 검사는 모두 통과하게 답해서, 종료 코드가 수집 검사만으로 정해진다.
     private static final String FAKE_DOCKER =
             """
@@ -106,8 +108,7 @@ class SmokeCollectorCheckTest {
     void 예산을_다_써서_부르지_않았으면_경고만_한다() throws IOException, InterruptedException {
         // given
         metrics(0, 0, "NaN");
-        Files.writeString(
-                temp.resolve("worker.log"), "WARN 하루 호출 예산(950회)을 다 써서 KST 자정까지 부르지 않는다\n");
+        Files.writeString(temp.resolve("worker.log"), BUDGET_LOG);
 
         // when
         Result result = smokeAt(NOON);
@@ -132,6 +133,20 @@ class SmokeCollectorCheckTest {
 
     @Test
     void 지표를_읽지_못하면_실패한다() throws IOException, InterruptedException {
+        // when
+        Result result = smokeAt(NOON);
+
+        // then
+        assertThat(result.output()).contains("FAIL 수집 지표를 읽지 못했다");
+        assertThat(result.exitCode()).isEqualTo(1);
+    }
+
+    @Test
+    void HTTP_오류를_받으면_예산_로그가_있어도_실패한다() throws IOException, InterruptedException {
+        // given
+        Files.writeString(temp.resolve("metrics.txt"), "HTTP/1.1 500\n\n{\"status\":500}\n");
+        Files.writeString(temp.resolve("worker.log"), BUDGET_LOG);
+
         // when
         Result result = smokeAt(NOON);
 
