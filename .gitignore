@@ -21,3 +21,7 @@ HELP.md
 
 # nginx TLS 시험이 매번 만드는 시험용 인증서(ops/nginx/test/make-test-cert.sh)
 ops/nginx/test/certs/
+
+# Claude Code 개인 설정
+CLAUDE.local.md
+.claude/settings.local.json
