@@ -98,9 +98,10 @@ echo "[4] 마이그레이션 리허설과 규칙"
 mkdir -p "$TMP/mig_new" "$TMP/mig_bad"
 cp app/src/main/resources/db/migration/*.sql "$TMP/mig_new/"
 cp app/src/main/resources/db/migration/*.sql "$TMP/mig_bad/"
-echo "ALTER TABLE api_call_ledger ADD COLUMN note VARCHAR(16) NULL;" > "$TMP/mig_new/V2__rehearsal_column.sql"
+# 진짜 마이그레이션이 늘어도 번호가 겹치지 않게 큰 번호를 쓴다
+echo "ALTER TABLE api_call_ledger ADD COLUMN note VARCHAR(16) NULL;" > "$TMP/mig_new/V999__rehearsal_column.sql"
 out=$(MIGRATIONS_DIR="$TMP/mig_new" ./ops/backup/restore-drill.sh "$TMP/dump.sql.gz" 2>&1); code=$?
-if [ "$code" -eq 0 ] && echo "$out" | grep -q "Successfully applied 1 migration"; then pass "새 마이그레이션(V2)이 복원본에 적용된다"; else fail "새 마이그레이션 적용 실패 (종료 ${code}): $(echo "$out" | tail -3)"; fi
+if [ "$code" -eq 0 ] && echo "$out" | grep -q "Successfully applied 1 migration"; then pass "새 마이그레이션이 복원본에 적용된다"; else fail "새 마이그레이션 적용 실패 (종료 ${code}): $(echo "$out" | tail -3)"; fi
 # 이미 적용된 V1의 맨 앞에 주석 한 줄만 더해도 체크섬이 바뀐다
 { echo "-- 이미 적용된 파일을 고친 것"; cat app/src/main/resources/db/migration/V1__init.sql; } > "$TMP/mig_bad/V1__init.sql"
 out=$(MIGRATIONS_DIR="$TMP/mig_bad" ./ops/backup/restore-drill.sh "$TMP/dump.sql.gz" 2>&1); code=$?
