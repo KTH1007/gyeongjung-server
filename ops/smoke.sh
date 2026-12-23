@@ -14,15 +14,57 @@ EXPECTED_PROFILE=${EXPECTED_PROFILE:-}
 GRAFANA_URL=${GRAFANA_URL:-http://localhost:3000}
 EXPECTED_ALERT_RULES=${EXPECTED_ALERT_RULES:-0}
 failures=0
+warnings=0
 
 pass() { echo "  OK   $1"; }
 fail() { echo "  FAIL $1"; failures=$((failures + 1)); }
+warn() { echo "  WARN $1"; warnings=$((warnings + 1)); }
 
 # 연결만 받고 응답하지 않는 worker에서 cat이 영원히 기다리면 이후 검사와 실패 집계가 실행되지 않는다.
 # exec cat으로 bash를 대체해야 timeout이 cat의 부모가 되어 시간 초과 뒤 좀비가 PID 1(JVM)에 남지 않는다.
 worker_get() {
     docker compose --profile app exec -T worker timeout 5 bash -c \
         "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET $1 HTTP/1.0\r\n\r\n' >&3 && exec cat <&3"
+}
+
+# 이름이 같은 지표의 값을 모두 더한다. 아직 값이 없으면(NaN) 0으로 본다.
+metric_sum() { # 지표 이름
+    awk -v name="$1{" 'index($0, name) == 1 && $NF != "NaN" { sum += $NF } END { printf "%.0f", int(sum) }' <<< "$metrics"
+}
+
+# grep -q는 찾자마자 끝나서 docker가 SIGPIPE로 실패하고, pipefail 때문에 못 찾은 것으로 읽힌다.
+budget_exhausted() {
+    docker compose --profile app logs --no-color --since 24h worker 2>/dev/null | grep "하루 호출 예산" > /dev/null
+}
+
+# 이전 버전으로 되돌려도 나아지지 않는 상황(서울 장애, 예산 소진)은 경고만 한다.
+check_collector() {
+    local utc_time now metrics calls age
+    utc_time=$(date -u +%H%M)
+    now=$(date -u +%s)
+    # KST 01:00~05:30. 앱의 수집 시간표와 같은지는 SmokeCollectorCheckTest가 확인한다.
+    if [ "$utc_time" -ge 1600 ] && [ "$utc_time" -lt 2030 ]; then
+        echo "  SKIP 수집하지 않는 시간이다"
+        return
+    fi
+
+    # Prometheus에는 배포 직후에 이전 worker의 값이 남아 있어서 worker에서 직접 읽는다.
+    if ! metrics=$(worker_get /actuator/prometheus 2>/dev/null); then
+        fail "수집 지표를 읽지 못했다"
+        return
+    fi
+    calls=$(metric_sum collector_poll_total)
+    age=$((now - $(metric_sum collector_last_success_timestamp_seconds)))
+
+    if [ "$age" -le 120 ]; then
+        pass "수집 (마지막 성공 ${age}초 전)"
+    elif [ "$calls" -gt 0 ]; then
+        warn "수집: 서울을 ${calls}번 불렀지만 최근 120초 안에 성공이 없다"
+    elif budget_exhausted; then
+        warn "수집: 하루 호출 예산을 다 써서 부르지 않는다"
+    else
+        fail "수집을 한 번도 하지 않았다"
+    fi
 }
 
 echo "[1] worker /actuator/health"
@@ -70,8 +112,11 @@ if [ "$EXPECTED_ALERT_RULES" -gt 0 ]; then
     fi
 fi
 
+echo "[5] 수집"
+check_collector
+
 if [ "$failures" -eq 0 ]; then
-    echo "스모크 통과"
+    echo "스모크 통과 (경고 ${warnings})"
 else
     echo "스모크 실패 ($failures)"
     exit 1
