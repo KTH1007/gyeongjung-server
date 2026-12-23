@@ -33,7 +33,7 @@ public final class Pacer {
         return next;
     }
 
-    // 끝난 시각으로 찾으면 05:30 직전에 시작해 직후에 끝난 차례가 다음 날 05:30을 받아 하루를 건너뛴다.
+    // 끝난 시각으로 찾으면 05:00 직전에 시작해 직후에 끝난 차례가 다음 날 05:00을 받아 하루를 건너뛴다.
     private Instant firstWindowAfter(Instant time) {
         return schedule.nextWindowStart(AppTimeZone.inKst(time)).toInstant();
     }

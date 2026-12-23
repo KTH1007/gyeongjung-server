@@ -9,10 +9,10 @@ import java.util.Optional;
 
 public final class PollingSchedule {
 
-    // 하루 한도(1,000회, 개발과 같은 키) 안에서 약 900회가 되도록 출퇴근만 60초, 나머지는 90초로 한다.
+    // 하루 한도(1,000회, 개발과 같은 키) 안에서 약 920회가 되도록 출퇴근만 60초, 나머지는 90초로 한다.
     private static final List<Window> WINDOWS =
             List.of(
-                    new Window(LocalTime.of(5, 30), LocalTime.of(6, 30), Duration.ofSeconds(90)),
+                    new Window(LocalTime.of(5, 0), LocalTime.of(6, 30), Duration.ofSeconds(90)),
                     new Window(LocalTime.of(6, 30), LocalTime.of(9, 30), Duration.ofSeconds(60)),
                     new Window(LocalTime.of(9, 30), LocalTime.of(17, 30), Duration.ofSeconds(90)),
                     new Window(LocalTime.of(17, 30), LocalTime.of(20, 30), Duration.ofSeconds(60)),

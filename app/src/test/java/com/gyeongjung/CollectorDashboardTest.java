@@ -29,9 +29,8 @@ class CollectorDashboardTest {
                     "collector_last_success_timestamp_seconds",
                     "collector_api_calls_today");
 
-    // hour()는 UTC라서 KST 05:30~01:00이 20:30~16:00이다.
-    private static final String SERVICE_HOURS =
-            "and on() (hour() < 16 or hour() > 20 or (hour() == 20 and minute() >= 30))";
+    // hour()는 UTC라서 KST 05:00~01:00이 20:00~16:00이다.
+    private static final String SERVICE_HOURS = "and on() (hour() < 16 or hour() >= 20)";
 
     @Test
     void 수집기_지표_5개를_모두_보여_준다() throws IOException {

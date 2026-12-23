@@ -42,7 +42,7 @@ public final class PollingWatchdog {
         if (terminating) {
             return;
         }
-        // 밤에는 루프가 05:30까지 자서 박동이 없는 게 정상이다.
+        // 밤에는 루프가 05:00까지 자서 박동이 없는 게 정상이다.
         if (schedule.intervalAt(AppTimeZone.inKst(now)).isEmpty()) {
             return;
         }
@@ -97,7 +97,7 @@ public final class PollingWatchdog {
         return firstCheckAt;
     }
 
-    // 밤에는 차례가 없어 박동이 멎는 게 정상이라, 밤 앞 박동이면 05:30부터 센다.
+    // 밤에는 차례가 없어 박동이 멎는 게 정상이라, 밤 앞 박동이면 05:00부터 센다.
     private Instant countFrom(Instant beat, Instant now) {
         Instant restart = schedule.nextWindowStart(AppTimeZone.inKst(beat)).toInstant();
         return restart.isAfter(now) ? beat : restart;

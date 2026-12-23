@@ -156,7 +156,7 @@ class SmokeCollectorCheckTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"00:59", "01:00", "05:29", "05:30"})
+    @ValueSource(strings = {"00:59", "01:00", "04:59", "05:00"})
     void 수집하지_않는_시간에는_건너뛴다(String kstTime) throws IOException, InterruptedException {
         // given
         ZonedDateTime now =

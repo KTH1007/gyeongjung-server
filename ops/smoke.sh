@@ -42,8 +42,8 @@ check_collector() {
     local utc_time now metrics calls age
     utc_time=$(date -u +%H%M)
     now=$(date -u +%s)
-    # KST 01:00~05:30. 앱의 수집 시간표와 같은지는 SmokeCollectorCheckTest가 확인한다.
-    if [ "$utc_time" -ge 1600 ] && [ "$utc_time" -lt 2030 ]; then
+    # KST 01:00~05:00. 앱의 수집 시간표와 같은지는 SmokeCollectorCheckTest가 확인한다.
+    if [ "$utc_time" -ge 1600 ] && [ "$utc_time" -lt 2000 ]; then
         echo "  SKIP 수집하지 않는 시간이다"
         return
     fi

@@ -93,20 +93,20 @@ class PollingWatchdogTest {
     }
 
     @Test
-    void 밤을_지나면_05시30분부터_센다() {
+    void 밤을_지나면_05시부터_센다() {
         // given
         watchdog.beat(kst(0, 59, 0));
-        watchdog.check(kst(5, 34, 0));
+        watchdog.check(kst(5, 4, 0));
         assertThat(alerts).isEmpty();
 
         // when
-        watchdog.check(kst(5, 35, 30));
+        watchdog.check(kst(5, 5, 30));
 
         // then
         assertThat(alerts)
                 .singleElement()
                 .satisfies(
-                        alert -> assertThat(alert.detail()).isEqualTo("05:30:00부터 5분째 차례가 끝나지 않음"));
+                        alert -> assertThat(alert.detail()).isEqualTo("05:00:00부터 5분째 차례가 끝나지 않음"));
     }
 
     @Test
