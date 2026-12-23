@@ -309,7 +309,7 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 | 앱 로그(worker 볼륨) | 1GB(14일) | `application.yml`의 `total-size-cap` |
 | Docker 컨테이너 로그 | 컨테이너당 30MB(10MB x 3개), 서비스 11개로 최대 약 330MB | `x-logging` |
 | MySQL 슬로우 로그 | 회전 기준 20MB x 파일 3개와 14일(목표 약 60MB, 보장된 상한은 아님) | `slowlog-rotate`(`SLOWLOG_*`). 확인 주기(5분) 사이에 자란 만큼과 복사하는 동안의 임시 파일이 더해진다. MySQL에는 크기 제한이 없어 밖에서 회전시킨다(#72) |
-| 서버 안 백업 | 14일과 합계 2GB 중 먼저. 2GB 때문에 지울 때는 최신 4개를 남기고, 14일이 지난 것은 개수와 상관없이 지움 | `BACKUP_RETENTION_DAYS`와 `backup.sh`의 `BACKUP_MAX_TOTAL_BYTES`(#110). 덤프 하나가 0.72MB이고 하루 약 155KB씩 커진다(2026-12-23). 이대로면 약 7개월 뒤부터 2GB에 먼저 닿아 보관이 14일보다 짧아진다(추정) |
+| 서버 안 백업 | 14일과 합계 2GB 중 먼저. 2GB 때문에 지울 때는 최신 4개를 남기고, 만 15일이 된 것은(`find -mtime +14`) 개수와 상관없이 지움 | `BACKUP_RETENTION_DAYS`와 `backup.sh`의 `BACKUP_MAX_TOTAL_BYTES`(#110). 덤프 하나가 0.72MB이고 하루 약 155KB씩 커진다(2026-12-23). 이대로면 약 7개월 뒤부터 2GB에 먼저 닿아 보관이 14일보다 짧아진다(추정) |
 | 우리 이미지 | 서버와 백업 이미지 각 최신 2개, 약 2.6GB | `ops/prune-images.sh`. 크기는 이슈 기록 기준(서버 약 442MB, 백업 약 880MB) |
 | MySQL, Grafana 데이터 | **상한 없음** | 데이터가 늘면 `disk-low` 알림(여유 15% 미만, 45G 기준 약 6.7GB)과 월 점검으로 본다 |
 
@@ -332,7 +332,7 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 호스트가 사라지면 서버 안 백업도 함께 사라지므로 백업마다 서버 밖으로 복사한다(`OFFSITE_URL`).
 - 오라클 오브젝트 스토리지에 **새 비공개 버킷**을 만들고, 그 버킷에만 올릴 수 있는 **업로드 전용 키**를 쓴다. 다른 서비스가 쓰는 기존 버킷은 쓰지 않는다.
 - 버킷의 수명 주기 규칙으로 **14일이 지난 객체를 자동 삭제**한다. 30일이면 약 1년 반 뒤 무료 한도 10GB에 닿을 것으로 추정해 2026-12-23에 줄였다(#110). 규칙 이름은 `delete-after-30-days` 그대로다.
-- **14일보다 오래된 시점으로는 복구할 수 없다.** 서버 안과 밖의 보관 기간이 같다.
+- **약 2주보다 오래된 시점으로는 복구할 수 없다.** 서버 안은 만 15일이 되면, 버킷은 14일이 지나면 지운다. 지우는 시점이 조금 늦을 수 있으니 실제로 남은 파일을 먼저 확인한다.
 - 만들기 전에 콘솔에서 무료 한도(저장 용량, 월 요청 수)를 직접 확인하고 무료 범위 안에서만 쓴다.
 - 서버 `.env`에 `OFFSITE_URL`과 `RCLONE_CONFIG_OFFSITE_*`를 채운다(`.env.example`의 주석 참고). 이 값이 비어 있으면 서버 안 백업만 한다. **서울 API 실수집은 서버 밖 백업이 켜진 뒤에** 켠다.
 - 확인된 항목(2026-11-29 서버에서 실제로 올려 봄): `OFFSITE_URL=offsite:<버킷>`, `RCLONE_CONFIG_OFFSITE_TYPE=s3`, `_PROVIDER=Other`, `_ENDPOINT=https://<네임스페이스>.compat.objectstorage.ap-seoul-1.oraclecloud.com`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`. `backup.sh`가 `RCLONE_S3_NO_CHECK_BUCKET=true`를 직접 켜므로 `.env`에는 적지 않는다(업로드 전용 키는 버킷 확인과 생성이 거부된다). backup 서비스에 전달되는 `RCLONE_CONFIG_OFFSITE_*`는 TYPE, PROVIDER, ENDPOINT, ACCESS_KEY_ID, SECRET_ACCESS_KEY 다섯 개뿐이다(`docker-compose.yml`, `.env.example`과 어긋나면 시험이 실패한다). `REGION`은 전달되지 않지만 정기 백업 3번(2026-11-29~30)의 서버 밖 복사가 모두 성공했다. 이 문서에 `REGION`이 확인된 항목으로 적혀 있었는데, 시험을 독립 컨테이너에 `.env`의 변수를 전부 넘겨서 해서 실제 경로와 달랐기 때문이다.

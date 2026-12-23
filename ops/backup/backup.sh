@@ -47,6 +47,8 @@ prune_over_limit() {
     # 숫자가 아니거나 bash가 다룰 수 없게 크면 아래 비교가 항상 거짓이 되어 최신 4개만 남기고 다 지운다.
     [[ "$MAX_TOTAL_BYTES" =~ ^[0-9]{1,15}$ ]] || return 1
     local total=0 count=0 file bytes
+    # 경로에 공백이 있어도 쪼개지지 않게 줄 단위로만 나눈다.
+    local IFS=$'\n'
     for file in $(ls -1r "$BACKUP_DIR"/gyeongjung-*.sql.gz); do
         if ! bytes=$(stat -c %s "$file"); then
             # 동시에 도는 다른 백업이 먼저 지운 것이면 실패가 아니다. 실패로 끝나면 배포가 멈춘다.
