@@ -59,22 +59,22 @@ class PacerTest {
         Duration delay = pacer.delayAfter(kst(0, 59, 0), kst(0, 59, 5));
 
         // then
-        // 다음 차례인 01:00:30은 운행 시간 밖이라 05:30까지 기다린다.
-        assertThat(delay).isEqualTo(Duration.between(kst(0, 59, 5), kst(5, 30, 0)));
+        // 다음 차례인 01:00:30은 운행 시간 밖이라 05:00까지 기다린다.
+        assertThat(delay).isEqualTo(Duration.between(kst(0, 59, 5), kst(5, 0, 0)));
     }
 
     @Test
     void 운행_시작_직전에_시작해_직후에_끝난_차례는_바로_다시_돈다() {
         // given
-        // 예약 실행기가 05:30보다 조금 일찍 깨우면 시작은 운행 밖이고 끝은 05:30을 넘을 수 있다.
-        Instant started = kst(5, 30, 0).minusMillis(1);
-        Instant finished = kst(5, 30, 0).plusMillis(1);
+        // 예약 실행기가 05:00보다 조금 일찍 깨우면 시작은 운행 밖이고 끝은 05:00을 넘을 수 있다.
+        Instant started = kst(5, 0, 0).minusMillis(1);
+        Instant finished = kst(5, 0, 0).plusMillis(1);
 
         // when
         Duration delay = pacer.delayAfter(started, finished);
 
         // then
-        // 끝난 시각으로 다음 운행 시작을 찾으면 다음 날 05:30이 되어 하루를 통째로 건너뛴다.
+        // 끝난 시각으로 다음 운행 시작을 찾으면 다음 날 05:00이 되어 하루를 통째로 건너뛴다.
         assertThat(delay).isZero();
     }
 

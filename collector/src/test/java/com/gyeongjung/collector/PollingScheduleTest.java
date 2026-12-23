@@ -21,7 +21,7 @@ class PollingScheduleTest {
 
     @ParameterizedTest
     @CsvSource({
-        "05:30:00, 90",
+        "05:00:00, 90",
         "06:29:59, 90",
         "06:30:00, 60",
         "09:29:59, 60",
@@ -43,7 +43,7 @@ class PollingScheduleTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"01:00:00", "03:00:00", "05:29:59"})
+    @CsvSource({"01:00:00", "03:00:00", "04:59:59"})
     void 운행_시간_밖에는_간격이_없다(LocalTime time) {
         // when
         Optional<Duration> interval = schedule.intervalAt(kst(time));
@@ -66,31 +66,31 @@ class PollingScheduleTest {
     }
 
     @Test
-    void 운행이_끝난_새벽에는_그날_0530이_다음_시작이다() {
+    void 운행이_끝난_새벽에는_그날_05시가_다음_시작이다() {
         // when
         ZonedDateTime next = schedule.nextWindowStart(kst(LocalTime.of(1, 0)));
 
         // then
-        assertThat(next).isEqualTo(kst(LocalTime.of(5, 30)));
+        assertThat(next).isEqualTo(kst(LocalTime.of(5, 0)));
     }
 
     @Test
-    void 운행_중이면_다음_날_0530이_다음_시작이다() {
+    void 운행_중이면_다음_날_05시가_다음_시작이다() {
         // when
         ZonedDateTime next = schedule.nextWindowStart(kst(LocalTime.of(23, 0)));
 
         // then
-        assertThat(next).isEqualTo(kst(LocalTime.of(5, 30)).plusDays(1));
+        assertThat(next).isEqualTo(kst(LocalTime.of(5, 0)).plusDays(1));
     }
 
     @Test
-    void 하루_예상_호출은_900건이다() {
+    void 하루_예상_호출은_920건이다() {
         // when
         int calls = schedule.expectedDailyCalls();
 
         // then
         // 서울 API 한도(하루 1,000회) 안에서 예산(950)에 여유를 남긴다.
-        assertThat(calls).isEqualTo(900);
+        assertThat(calls).isEqualTo(920);
     }
 
     @Test

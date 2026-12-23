@@ -23,11 +23,11 @@
 | 패널 | 정상 | 이상할 때 |
 |---|---|---|
 | 마지막 성공 후 경과 | 90초 안팎까지 오르다 0으로 돌아온다 | 120초부터 주황(한 번 이상 실패), 300초부터 빨강(수집 끊김 알림 기준) |
-| 오늘 호출 수 | 하루가 끝날 때 약 900 | 920부터 주황. 950이면 KST 자정까지 부르지 않는다 |
+| 오늘 호출 수 | 하루가 끝날 때 약 920 | 935부터 주황. 950이면 KST 자정까지 부르지 않는다 |
 | 결과별 분당 호출 | `success`만 0.6~1.1 | `failure`가 오르면 아래 "수집 끊김"의 로그 명령으로 원인을 본다. `no_data`는 응답은 왔지만 위치가 없는 것이다 |
 | 분당 새 위치와 버린 행 | 버린 행 0 | 버린 행이 계속 오르면 서울 응답 형식이 바뀌었을 수 있다 |
 
-01:00~05:30에는 수집하지 않아서 경과 시간 자리에 "성공 기록 없음 (밤이면 정상)"이 색 없이 나온다. 운행 시간에 이 글자가 보이면 worker가 꺼졌거나 다시 뜬 뒤 아직 한 번도 성공하지 못한 것이다.
+01:00~05:00에는 수집하지 않아서 경과 시간 자리에 "성공 기록 없음 (밤이면 정상)"이 색 없이 나온다. 운행 시간에 이 글자가 보이면 worker가 꺼졌거나 다시 뜬 뒤 아직 한 번도 성공하지 못한 것이다.
 
 ## 수집기 지표와 SLI 후보 (#11)
 목표값(SLO)은 정하지 않았다. #15에서 24시간 넘게 수집한 실측으로 정한다.
@@ -39,8 +39,8 @@
 | 끊김 합계 | 5분 넘게 끊긴 시간의 합 | `collection_gap` |
 
 ```promql
-# 1. 신선도 (hour()는 UTC라서 KST 05:30~01:00이 20:30~16:00이다)
-avg_over_time(((time() - collector_last_success_timestamp_seconds < bool 120) and on() (hour() < 16 or hour() > 20 or (hour() == 20 and minute() >= 30)))[1d:1m])
+# 1. 신선도 (hour()는 UTC라서 KST 05:00~01:00이 20:00~16:00이다)
+avg_over_time(((time() - collector_last_success_timestamp_seconds < bool 120) and on() (hour() < 16 or hour() >= 20))[1d:1m])
 
 # 2. 폴링 성공률
 sum(increase(collector_poll_total{result=~"success|no_data"}[1d])) / sum(increase(collector_poll_total[1d]))
@@ -115,7 +115,7 @@ sum(increase(collector_poll_total{result=~"success|no_data"}[1d])) / sum(increas
 - backup 로그에 `시간 상한`이 있으면 백업이 정한 시간(`BACKUP_TIMEOUT_SECONDS`, 기본 1800초) 안에 끝나지 않아 중단된 것이다. `mysqldump`가 멈췄는지(DB 상태)와 서버 밖 복사가 멈췄는지(네트워크, 버킷)를 본다. 중단돼도 다음 일정에 다시 시도하므로 이 알림은 그것도 계속 실패할 때 울린다.
 
 ### 디스코드 메시지 `[환경] WARN 수집 끊김` (#10)
-- **의미**: 운행 시간(05:30~01:00)에 5분 넘게 위치를 받지 못했다. 본문은 `HH:mm:ss부터 N분째 (원인 X)`이다. 원인: `TRANSPORT`(연결 실패, 시간 초과), `API_ERROR`(서울의 오류 응답), `MALFORMED`(응답 형식이 다름), `BUDGET`(하루 호출 한도 소진), `ERROR`(그 밖의 예외), `RESTART`(worker가 꺼져 있던 동안), `STALL`(실패 없이 차례가 늦어짐). 기록이 DB 오류로 실패하면 다음 차례에 다시 쓰고 알림은 다시 보내지 않는다.
+- **의미**: 운행 시간(05:00~01:00)에 5분 넘게 위치를 받지 못했다. 본문은 `HH:mm:ss부터 N분째 (원인 X)`이다. 원인: `TRANSPORT`(연결 실패, 시간 초과), `API_ERROR`(서울의 오류 응답), `MALFORMED`(응답 형식이 다름), `BUDGET`(하루 호출 한도 소진), `ERROR`(그 밖의 예외), `RESTART`(worker가 꺼져 있던 동안), `STALL`(실패 없이 차례가 늦어짐). 기록이 DB 오류로 실패하면 다음 차례에 다시 쓰고 알림은 다시 보내지 않는다.
 - **먼저 볼 것**: 대시보드 `수집기`의 "결과별 분당 호출". `failure`가 오르면 부르고 있지만 실패하는 것이고, 세 선이 모두 0이면 부르지 않는 것이다(예산 소진이면 "오늘 호출 수"가 950). 원인은 로그로 본다: `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung logs --since 15m worker | grep -E '서울 위치를 받지 못했다|수집 차례가 예상하지 못한|끊김을'`
 - **조치**: 서울 쪽 문제(`TRANSPORT`, `API_ERROR`)는 회복을 기다린다. `ERROR`는 로그의 예외로 앱 버그를 찾는다. `BUDGET`은 장부(`api_call_ledger`)와 폴링 주기를 본다. 회복되면 `INFO 수집 복구`가 오고, 끊긴 구간은 `collection_gap`에 남는다.
 
@@ -133,7 +133,7 @@ sum(increase(collector_poll_total{result=~"success|no_data"}[1d])) / sum(increas
 
 ### 디스코드 메시지 `[환경] INFO 지난 수집 끊김`, `INFO 운행 종료로 끊김 마감` (#10)
 - **지난 수집 끊김**: 끊김이 지나간 뒤에야 5분을 넘은 걸 알았다. 실패가 5분을 넘기 전에 회복했는데 성공 사이는 5분을 넘었거나, worker가 밤을 넘겨 꺼져 있다 다시 떴을 때 밤 앞 구간이다. 본문은 `HH:mm:ss ~ HH:mm:ss (N분, 원인 X)`이고 `collection_gap`에 닫힌 행으로 남는다. 이미 끝났으니 반복되는지만 본다.
-- **운행 종료로 끊김 마감**: 끊긴 채 01:00이 지나 그날 구간을 01:00에 닫았다. 05:30 뒤에도 실패하면 그날 구간으로 `WARN 수집 끊김`이 새로 온다.
+- **운행 종료로 끊김 마감**: 끊긴 채 01:00이 지나 그날 구간을 01:00에 닫았다. 05:00 뒤에도 실패하면 그날 구간으로 `WARN 수집 끊김`이 새로 온다.
 
 ### 운영 알림이 오지 않을 때 (#10)
 worker의 디스코드 전송은 재시도하지 않고, 실패하면 worker 로그에 WARN만 남긴다(HTTP 상태나 예외 종류와 알림 제목만, 주소는 남기지 않는다). `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung logs --since 1h worker | grep '디스코드 알림 실패'`로 본다. 웹훅이 비어 있으면 알림이 로그로만 간다(`docs/deploy.md`의 "Discord 웹훅" 4번으로 확인).

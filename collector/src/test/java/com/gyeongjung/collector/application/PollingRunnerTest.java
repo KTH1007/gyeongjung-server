@@ -54,7 +54,7 @@ class PollingRunnerTest {
         // then
         assertThat(source.calls).isZero();
         assertThat(lock.attempts).isZero();
-        assertThat(delay).isEqualTo(Duration.ofMinutes(150));
+        assertThat(delay).isEqualTo(Duration.ofMinutes(120));
     }
 
     @Test

@@ -110,12 +110,12 @@ class GapTrackerTest {
         tracker.onSuccess(kst(0, 58, 30));
 
         // when
-        tracker.onFailure(kst(5, 30, 0), "TRANSPORT");
-        tracker.onFailure(kst(5, 36, 0), "TRANSPORT");
+        tracker.onFailure(kst(5, 0, 0), "TRANSPORT");
+        tracker.onFailure(kst(5, 6, 0), "TRANSPORT");
 
         // then
-        // 마지막 성공(00:58:30)이 아니라 운행을 다시 시작한 05:30부터 센다.
-        assertThat(store.opened).containsExactly(new Opened(kst(5, 30, 0), "TRANSPORT"));
+        // 마지막 성공(00:58:30)이 아니라 운행을 다시 시작한 05:00부터 센다.
+        assertThat(store.opened).containsExactly(new Opened(kst(5, 0, 0), "TRANSPORT"));
     }
 
     @Test
@@ -125,28 +125,28 @@ class GapTrackerTest {
         tracker.onFailure(kst(0, 56, 0), "TRANSPORT");
 
         // when
-        tracker.onSuccess(kst(5, 30, 0));
+        tracker.onSuccess(kst(5, 0, 0));
 
         // then
         assertThat(store.closed).containsExactly(kst(1, 0, 0));
     }
 
     @Test
-    void 밤을_넘겨서도_끊겨_있으면_05시30분부터_새_갭으로_센다() {
+    void 밤을_넘겨서도_끊겨_있으면_05시부터_새_갭으로_센다() {
         // given
         tracker.onSuccess(kst(0, 50, 0));
         tracker.onFailure(kst(0, 56, 0), "TRANSPORT");
 
         // when
-        tracker.onFailure(kst(5, 30, 0), "TRANSPORT");
-        tracker.onFailure(kst(5, 36, 0), "TRANSPORT");
+        tracker.onFailure(kst(5, 0, 0), "TRANSPORT");
+        tracker.onFailure(kst(5, 6, 0), "TRANSPORT");
 
         // then
         assertThat(store.closed).containsExactly(kst(1, 0, 0));
         assertThat(store.opened)
                 .containsExactly(
                         new Opened(kst(0, 50, 0), "TRANSPORT"),
-                        new Opened(kst(5, 30, 0), "TRANSPORT"));
+                        new Opened(kst(5, 0, 0), "TRANSPORT"));
         assertThat(alerts)
                 .extracting(OpsAlert::title)
                 .containsExactly("수집 끊김", "운행 종료로 끊김 마감", "수집 끊김");
@@ -246,7 +246,7 @@ class GapTrackerTest {
         tracker.reconcile(kst(3, 0, 0));
 
         // when
-        tracker.onSuccess(kst(5, 30, 0));
+        tracker.onSuccess(kst(5, 0, 0));
 
         // then
         assertThat(store.opened)
@@ -259,12 +259,12 @@ class GapTrackerTest {
         // given
         store.lastCollectedAt = Optional.of(kst(23, 0, 0).minus(Duration.ofDays(1)));
         store.failOnClose = true;
-        assertThatThrownBy(() -> tracker.reconcile(kst(5, 31, 0)))
+        assertThatThrownBy(() -> tracker.reconcile(kst(5, 1, 0)))
                 .isInstanceOf(IllegalStateException.class);
 
         // when
         store.failOnClose = false;
-        tracker.reconcile(kst(5, 31, 0));
+        tracker.reconcile(kst(5, 1, 0));
 
         // then
         assertThat(store.opened)
@@ -274,16 +274,16 @@ class GapTrackerTest {
     }
 
     @Test
-    void 마지막_수집이_운행이_끝난_뒤에_찍혔으면_다음_05시30분부터_센다() {
+    void 마지막_수집이_운행이_끝난_뒤에_찍혔으면_다음_05시부터_센다() {
         // given
         // 00:59:59에 시작한 차례의 응답이 01:00 뒤에 와서 수집 시각이 밤에 찍혔다.
         store.lastCollectedAt = Optional.of(kst(1, 0, 1));
 
         // when
-        tracker.reconcile(kst(5, 40, 0));
+        tracker.reconcile(kst(5, 10, 0));
 
         // then
-        assertThat(store.opened).containsExactly(new Opened(kst(5, 30, 0), "RESTART"));
+        assertThat(store.opened).containsExactly(new Opened(kst(5, 0, 0), "RESTART"));
     }
 
     @Test
@@ -313,7 +313,7 @@ class GapTrackerTest {
         tracker.onSuccess(kst(10, 0, 0));
 
         // then
-        assertThat(store.opened).containsExactly(new Opened(kst(5, 30, 0), "RESTART"));
+        assertThat(store.opened).containsExactly(new Opened(kst(5, 0, 0), "RESTART"));
         assertThat(store.closed).containsExactly(kst(1, 0, 0), kst(10, 0, 0));
     }
 
@@ -324,7 +324,7 @@ class GapTrackerTest {
         tracker.onFailure(kst(0, 58, 30), "TRANSPORT");
 
         // when
-        tracker.onFailure(kst(5, 30, 0), "API_ERROR");
+        tracker.onFailure(kst(5, 0, 0), "API_ERROR");
 
         // then
         assertThat(store.opened).containsExactly(new Opened(kst(0, 54, 0), "TRANSPORT"));
@@ -336,7 +336,7 @@ class GapTrackerTest {
         store.lastCollectedAt = Optional.of(kst(23, 0, 0).minus(Duration.ofDays(1)));
 
         // when
-        tracker.reconcile(kst(5, 31, 0));
+        tracker.reconcile(kst(5, 1, 0));
 
         // then
         assertThat(store.opened)
@@ -350,13 +350,13 @@ class GapTrackerTest {
         store.lastCollectedAt = Optional.of(kst(23, 0, 0).minus(Duration.ofDays(2)));
 
         // when
-        tracker.reconcile(kst(5, 31, 0));
+        tracker.reconcile(kst(5, 1, 0));
 
         // then
         assertThat(store.opened)
                 .containsExactly(
                         new Opened(kst(23, 0, 0).minus(Duration.ofDays(2)), "RESTART"),
-                        new Opened(kst(5, 30, 0).minus(Duration.ofDays(1)), "RESTART"));
+                        new Opened(kst(5, 0, 0).minus(Duration.ofDays(1)), "RESTART"));
         assertThat(store.closed)
                 .containsExactly(kst(1, 0, 0).minus(Duration.ofDays(1)), kst(1, 0, 0));
     }

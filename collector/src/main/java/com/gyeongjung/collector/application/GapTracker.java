@@ -28,7 +28,7 @@ public final class GapTracker {
     // 알림은 바로 보내고 기록은 여기 쌓았다가 쓴다. DB가 실패하면 다음 차례에 같은 순서로 다시 쓴다.
     private final Deque<Runnable> unsaved = new ArrayDeque<>();
 
-    // 밤은 끊김이 아니라서 마지막 성공이 밤 앞이면 다음 05:30으로 옮겨 센다.
+    // 밤은 끊김이 아니라서 마지막 성공이 밤 앞이면 다음 05:00으로 옮겨 센다.
     private Instant countBase;
     private Instant openGapStart;
     private String lastFailure = STALL;
@@ -101,7 +101,7 @@ public final class GapTracker {
     }
 
     private void passNights(Instant now) {
-        // 응답이 01:00을 넘겨 오면 수집 시각이 밤에 찍힌다. 밤은 끊김이 아니라서 05:30부터 센다.
+        // 응답이 01:00을 넘겨 오면 수집 시각이 밤에 찍힌다. 밤은 끊김이 아니라서 05:00부터 센다.
         if (schedule.intervalAt(AppTimeZone.inKst(countBase)).isEmpty()) {
             countBase = windowStart(countBase);
         }
