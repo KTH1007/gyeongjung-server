@@ -3,7 +3,7 @@
 알림이 왔을 때 무엇을 보고 어떻게 조치하는지 적는다. 명령은 서버의 저장소 폴더(`/opt/gyeongjung`)에서 실행한다. **서버에서는 `docker compose`를 배포 사용자 권한으로 돌린다**(`sudo -H -u gyeongjung-deploy docker compose -p gyeongjung ...`). `docker compose` 플러그인이 배포 사용자 홈에만 있고 `.env`도 배포 사용자 소유라서 관리 계정에서는 그대로 실행되지 않는다(`docs/deploy.md` 2절과 7절). 아래의 `docker compose ...` 명령은 모두 이 접두를 붙여 실행한다. 여기 적은 명령은 로컬에서 직접 실행해 확인했다. 서버에서 실제로 돌려 확인한 것은 인증서와 갱신 컨테이너 쪽(`logs`, `exec certbot-renew certbot certificates`, `certbot renew --dry-run`과 `--force-renewal`, `certbot delete`), `up -d --no-deps --force-recreate prometheus`와 `grafana`, 엄격한 스모크(`ops/smoke.sh`)이고 나머지는 서버에서 확인하지 못했다. 알림을 새로 만드는 이슈(#10, #12, #31)는 자기 알림 섹션을 이 문서에 추가한다.
 
 ## 먼저 볼 곳
-- Grafana(`http://localhost:3000`, 서버에서는 SSH 터널)의 대시보드 **JVM과 호스트 개요**
+- Grafana(`http://localhost:3000`, 서버에서는 SSH 터널)의 대시보드 **수집기**(열차 위치를 받고 있는지)와 **JVM과 호스트 개요**
 - 서비스 상태: `docker compose ps`
 - 로그: `docker compose logs --tail 200 <서비스>`
 - 메모리: `docker stats --no-stream`
@@ -12,11 +12,22 @@
 | 이름 | 정체 | 보여주는 것 |
 |---|---|---|
 | 알림 폴더 `운영` | 알림 규칙을 모은 폴더(Alerting → Alert rules). 대시보드 폴더가 아니라서 Dashboards에서는 비어 있는 것이 정상 | 규칙 11개의 상태(정상이면 Normal) |
-| 대시보드 `JVM과 호스트 개요` | 폴더 없이(General) 있는 대시보드 1개. 30초마다 갱신, 기본 최근 3시간 | 아래 |
+| 대시보드 `수집기` | 폴더 없이(General) 있다. 30초마다 갱신, 기본 최근 6시간 | 아래 "수집기 대시보드" |
+| 대시보드 `JVM과 호스트 개요` | 폴더 없이(General) 있다. 30초마다 갱신, 기본 최근 3시간 | 아래 |
 - **JVM(worker 앱 지표)**: 가동 시간, 힙 사용률, DB 연결(사용 중), 힙 메모리, 비힙 메모리, GC 일시정지, 스레드, 프로세스 CPU, DB 커넥션 풀.
 - **호스트(서버 전체, 같은 서버의 다른 서비스 포함)**: 호스트 디스크 여유(%), 호스트 메모리. 메모리의 "가용"은 사용 가능한 양이고 `free -h`의 `available`과 같은 값이다(사용 중이 아니다).
 - **타깃 상태**: Prometheus가 worker, node, prometheus와 blackbox(이름이 `-probe`나 `tls-expiry`로 끝나는 것)를 수집하는지(1이 정상). `mysql-probe`가 1인 것은 blackbox가 응답한다는 뜻이고 MySQL이 살아 있다는 뜻이 아니다.
 - **대시보드에 없는 것**: 컨테이너별 메모리와 재시작, nginx와 MySQL 지표, 백업 경과 시간 패널. 컨테이너가 메모리 한도에 닿았는지는 서버에서 `docker stats --no-stream`, 재시작 횟수는 `docker inspect -f '{{.RestartCount}}' <컨테이너>`, 지난 강제 종료(OOM)는 관리자 계정에서 `sudo dmesg -T | grep 'Memory cgroup out of memory'`로 본다(커널 시각이 몇 분 어긋날 수 있으니 재시작 시각과 맞춰 본다). `docker events`는 최근 256개만 기억하고 헬스체크 이벤트가 몇 분 만에 밀어내서 지난 OOM을 찾는 데는 쓸 수 없다.
+
+### 수집기 대시보드 (#12)
+| 패널 | 정상 | 이상할 때 |
+|---|---|---|
+| 마지막 성공 후 경과 | 90초 안팎까지 오르다 0으로 돌아온다 | 120초부터 주황(한 번 이상 실패), 300초부터 빨강(수집 끊김 알림 기준) |
+| 오늘 호출 수 | 하루가 끝날 때 약 900 | 920부터 주황. 950이면 KST 자정까지 부르지 않는다 |
+| 결과별 분당 호출 | `success`만 0.6~1.1 | `failure`가 오르면 아래 "수집 끊김"의 로그 명령으로 원인을 본다. `no_data`는 응답은 왔지만 위치가 없는 것이다 |
+| 분당 새 위치와 버린 행 | 버린 행 0 | 버린 행이 계속 오르면 서울 응답 형식이 바뀌었을 수 있다 |
+
+01:00~05:30에는 수집하지 않아서 경과 시간 자리에 "성공 기록 없음 (밤이면 정상)"이 색 없이 나온다. 운행 시간에 이 글자가 보이면 worker가 꺼졌거나 다시 뜬 뒤 아직 한 번도 성공하지 못한 것이다.
 
 ## 수집기 지표와 SLI 후보 (#11)
 목표값(SLO)은 정하지 않았다. #15에서 24시간 넘게 수집한 실측으로 정한다.
@@ -105,7 +116,7 @@ sum(increase(collector_poll_total{result=~"success|no_data"}[1d])) / sum(increas
 
 ### 디스코드 메시지 `[환경] WARN 수집 끊김` (#10)
 - **의미**: 운행 시간(05:30~01:00)에 5분 넘게 위치를 받지 못했다. 본문은 `HH:mm:ss부터 N분째 (원인 X)`이다. 원인: `TRANSPORT`(연결 실패, 시간 초과), `API_ERROR`(서울의 오류 응답), `MALFORMED`(응답 형식이 다름), `BUDGET`(하루 호출 한도 소진), `ERROR`(그 밖의 예외), `RESTART`(worker가 꺼져 있던 동안), `STALL`(실패 없이 차례가 늦어짐). 기록이 DB 오류로 실패하면 다음 차례에 다시 쓰고 알림은 다시 보내지 않는다.
-- **먼저 볼 것**: `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung logs --since 15m worker | grep -E '서울 위치를 받지 못했다|수집 차례가 예상하지 못한|끊김을'`
+- **먼저 볼 것**: 대시보드 `수집기`의 "결과별 분당 호출". `failure`가 오르면 부르고 있지만 실패하는 것이고, 세 선이 모두 0이면 부르지 않는 것이다(예산 소진이면 "오늘 호출 수"가 950). 원인은 로그로 본다: `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung logs --since 15m worker | grep -E '서울 위치를 받지 못했다|수집 차례가 예상하지 못한|끊김을'`
 - **조치**: 서울 쪽 문제(`TRANSPORT`, `API_ERROR`)는 회복을 기다린다. `ERROR`는 로그의 예외로 앱 버그를 찾는다. `BUDGET`은 장부(`api_call_ledger`)와 폴링 주기를 본다. 회복되면 `INFO 수집 복구`가 오고, 끊긴 구간은 `collection_gap`에 남는다.
 
 ### 디스코드 메시지 `[환경] WARN 폴링 멈춤` (#10)
@@ -201,6 +212,8 @@ worker의 디스코드 전송은 재시도하지 않고, 실패하면 worker 로
   - 그 로그에 `SeoulApiProperties failed`와 `Property: seoul.api.key`(`Value: ""`)가 있으면 운영 설정이 실시간 소스를 켰는데 서버 `.env`의 `SEOUL_KEY`가 없거나 비었다. 롤백으로 지금은 이전 버전이 돌고 있으니, 키를 넣고(`docs/deploy.md`의 "서울 API 키") **실패한 커밋**을 `tag`에 넣어 다시 배포한다. `Reason`은 언어 설정에 따라 달라서(로컬은 "공백일 수 없습니다") 속성 이름으로 찾는다. 키 값은 비었을 때만 실패하므로 로그에 실제 키가 나오지 않는다.
 - **"nginx가 unhealthy다" 또는 "nginx가 시간 안에 healthy가 되지 않았다"**: 새 설정으로 nginx가 뜨지 못했다(#61부터 배포가 기다린다). 롤백으로 이전 설정의 nginx가 다시 떠 있어서 `docker compose logs nginx`에는 실패한 컨테이너의 로그가 없다. 배포가 롤백 전에 실패한 nginx의 마지막 50줄을 남기므로 **배포 워크플로 로그의 "nginx 로그(마지막 50줄)"** 아래에서 `emerg`를 찾고, 서버 `.env` 값(`AOP_VERIFY` 등)과 인증서 볼륨처럼 CI가 못 보는 것부터 본다.
 - **"스모크" 아래에 `FAIL` 줄이 있다**: worker는 시작했는데 스모크의 검사 하나가 실패한 것이다(예: Prometheus 타깃). 이 경우 앱 로그에는 `APPLICATION FAILED`가 없다. 배포 워크플로 로그의 `스모크 (n/m)` 아래 `FAIL` 줄과 `ops/smoke.sh`를 본다.
+  - `FAIL 수집을 한 번도 하지 않았다`: 새 worker가 운행 시간인데 서울을 부르지 않았다. 다른 worker가 수집 잠금을 쥐고 있거나(`다른 worker가 수집 잠금을 쥐고 있어 대기한다`) 폴링이 시작되지 않은 것이다.
+  - `WARN 수집`은 배포를 되돌리지 않는다. 서울 장애나 하루 예산 소진이라 이전 버전도 같기 때문이다. 5분 넘게 이어지면 `수집 끊김` 알림이 온다.
 
 ## 설정 변경이 장애를 냈을 때 (#75)
 `ops/`나 compose 파일을 바꾼 배포가 **성공한 뒤에** 서비스가 이상해졌을 때 설정을 되돌리는 절차다. 배포 중에 확인이 실패하면 배포가 이미지와 설정 파일을 함께 되돌리므로(종료 코드 20, #61) 이 절차가 필요 없다.
