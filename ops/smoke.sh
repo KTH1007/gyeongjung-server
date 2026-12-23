@@ -49,7 +49,8 @@ check_collector() {
     fi
 
     # Prometheus에는 배포 직후에 이전 worker의 값이 남아 있어서 worker에서 직접 읽는다.
-    if ! metrics=$(worker_get /actuator/prometheus 2>/dev/null); then
+    metrics=$(worker_get /actuator/prometheus 2>/dev/null)
+    if ! grep -q '^collector_poll_total{' <<< "$metrics"; then
         fail "수집 지표를 읽지 못했다"
         return
     fi
