@@ -8,6 +8,8 @@ DB_NAME=${DB_NAME:-gyeongjung}
 BACKUP_DIR=${BACKUP_DIR:-/backups}
 METRICS_DIR=${METRICS_DIR:-/metrics}
 RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
+MAX_TOTAL_BYTES=${BACKUP_MAX_TOTAL_BYTES:-2147483648}
+KEEP_NEWEST=4
 OFFSITE_URL=${OFFSITE_URL:-}
 ENVIRONMENT_NAME=${ENVIRONMENT_NAME:-local}
 DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL:-}
@@ -38,6 +40,21 @@ fail() {
     log "백업 실패: $1"
     notify "백업 실패: $1"
     exit 1
+}
+
+# 합계가 상한을 넘으면 오래된 백업부터 지운다. 이름이 UTC 시각이라 이름의 역순이 최신순이다.
+prune_over_limit() {
+    # 숫자가 아니면 아래 비교가 항상 거짓이 되어 최신 4개만 남기고 다 지운다.
+    [[ "$MAX_TOTAL_BYTES" =~ ^[0-9]+$ ]] || return 1
+    local total=0 count=0 file bytes
+    for file in $(ls -1r "$BACKUP_DIR"/gyeongjung-*.sql.gz); do
+        bytes=$(stat -c %s "$file") || return 1
+        total=$((total + bytes))
+        count=$((count + 1))
+        if [ "$count" -le "$KEEP_NEWEST" ] || [ "$total" -le "$MAX_TOTAL_BYTES" ]; then continue; fi
+        rm "$file" || return 1
+        log "합계 상한(${MAX_TOTAL_BYTES} bytes)을 넘어 삭제: ${file##*/}"
+    done
 }
 
 log "백업 시작: ${name}"
@@ -83,6 +100,11 @@ else
     exit_code=1
     log "보관 정리 실패: find 종료 코드 ${retention_code}"
     notify "보관 정리 실패: find 종료 코드 ${retention_code}. 오래된 백업이 쌓일 수 있다. 새 백업은 저장됨"
+fi
+if ! prune_over_limit; then
+    exit_code=1
+    log "용량 정리 실패 (상한 ${MAX_TOTAL_BYTES})"
+    notify "용량 정리 실패. 백업이 디스크를 계속 채울 수 있다. 새 백업은 저장됨"
 fi
 
 if [ -z "$OFFSITE_URL" ]; then
