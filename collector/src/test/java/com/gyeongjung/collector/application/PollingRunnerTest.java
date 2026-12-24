@@ -333,6 +333,7 @@ class PollingRunnerTest {
                 new CollectPositionsUseCase(
                         source,
                         new InMemoryPositionEventStore(),
+                        ledger,
                         event -> {},
                         TransactionOperations.withoutTransaction(),
                         new InMemoryPollMetrics());

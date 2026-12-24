@@ -2,6 +2,7 @@ package com.gyeongjung.collector.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 
 import com.gyeongjung.collector.PositionCollected;
 import com.gyeongjung.collector.application.port.out.PositionSnapshot;
@@ -10,6 +11,7 @@ import com.gyeongjung.collector.application.port.out.PositionSourceException;
 import com.gyeongjung.collector.infrastructure.ReplayPositionSource;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +26,7 @@ class CollectPositionsUseCaseTest {
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
     private final InMemoryPositionEventStore store = new InMemoryPositionEventStore();
+    private final InMemoryApiCallLedger ledger = new InMemoryApiCallLedger();
     private final List<Object> published = new ArrayList<>();
     private final InMemoryPollMetrics metrics = new InMemoryPollMetrics();
     private final CollectPositionsUseCase useCase =
@@ -124,6 +127,23 @@ class CollectPositionsUseCaseTest {
     }
 
     @Test
+    void 새_위치가_없어도_성공한_시각을_KST_날짜로_남긴다() {
+        // given
+        Instant beforeMidnight = Instant.parse("2026-12-16T14:59:59Z"); // KST 12-16 23:59:59
+        Instant midnight = Instant.parse("2026-12-16T15:00:00Z"); // KST 12-17 00:00:00
+
+        // when
+        useCaseWith(() -> new PositionSnapshot(beforeMidnight, List.of(), 0)).collectOnce();
+        useCaseWith(() -> new PositionSnapshot(midnight, List.of(), 0)).collectOnce();
+
+        // then
+        assertThat(ledger.successes())
+                .containsOnly(
+                        entry(LocalDate.of(2026, 12, 16), beforeMidnight),
+                        entry(LocalDate.of(2026, 12, 17), midnight));
+    }
+
+    @Test
     void 서울_실패는_실패로_남기고_예외는_그대로_던진다() {
         // given
         CollectPositionsUseCase failing =
@@ -135,6 +155,7 @@ class CollectPositionsUseCaseTest {
         assertThatThrownBy(failing::collectOnce).isInstanceOf(PositionSourceException.class);
         assertThat(metrics.failures()).isEqualTo(1);
         assertThat(metrics.polled()).isEmpty();
+        assertThat(ledger.successes()).isEmpty();
     }
 
     @Test
@@ -146,6 +167,7 @@ class CollectPositionsUseCaseTest {
                         (events, polledAt) -> {
                             throw new IllegalStateException("DB 연결 실패");
                         },
+                        ledger,
                         published::add,
                         TransactionOperations.withoutTransaction(),
                         metrics);
@@ -154,11 +176,17 @@ class CollectPositionsUseCaseTest {
         assertThatThrownBy(failing::collectOnce).isInstanceOf(IllegalStateException.class);
         assertThat(metrics.failures()).isEqualTo(1);
         assertThat(metrics.polled()).isEmpty();
+        assertThat(ledger.successes()).isEmpty();
     }
 
     private CollectPositionsUseCase useCaseWith(PositionSource source) {
         return new CollectPositionsUseCase(
-                source, store, published::add, TransactionOperations.withoutTransaction(), metrics);
+                source,
+                store,
+                ledger,
+                published::add,
+                TransactionOperations.withoutTransaction(),
+                metrics);
     }
 
     private int collect(int times) {

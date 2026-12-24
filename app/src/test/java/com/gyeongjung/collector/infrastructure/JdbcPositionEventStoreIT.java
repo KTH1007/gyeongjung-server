@@ -46,6 +46,7 @@ class JdbcPositionEventStoreIT extends MySqlContainerSupport {
                 new CollectPositionsUseCase(
                         new ReplayPositionSource(new ClassPathResource(RECORDING), CLOCK),
                         store,
+                        new JdbcApiCallLedger(jdbcTemplate),
                         event -> {},
                         TransactionOperations.withoutTransaction(),
                         new CollectorMetrics(
@@ -61,6 +62,7 @@ class JdbcPositionEventStoreIT extends MySqlContainerSupport {
     void clean() {
         ((Logger) LoggerFactory.getLogger(JdbcPositionEventStore.class)).detachAppender(logs);
         jdbcTemplate.update("delete from raw_position_event");
+        jdbcTemplate.update("delete from api_call_ledger");
     }
 
     @Test
