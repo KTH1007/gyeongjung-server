@@ -8,6 +8,7 @@ COPY build-logic build-logic
 COPY config config
 COPY app app
 COPY shared shared
+COPY station station
 COPY collector collector
 COPY ops ops
 RUN --mount=type=cache,target=/root/.gradle \

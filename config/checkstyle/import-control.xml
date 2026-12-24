@@ -7,8 +7,9 @@
 
     <!-- 루트 패키지(app)는 local-only라서 하위 모듈로 번지지 않는다. 각 모듈의 공개 API(루트 패키지 클래스)만 쓴다 -->
     <allow pkg="com.gyeongjung.shared" local-only="true"/>
-    <disallow pkg="com\.gyeongjung\.(ops|collector)\.[a-z].*" regex="true" local-only="true"/>
+    <disallow pkg="com\.gyeongjung\.(ops|station|collector)\.[a-z].*" regex="true" local-only="true"/>
     <allow pkg="com.gyeongjung.ops" local-only="true"/>
+    <allow pkg="com.gyeongjung.station" local-only="true"/>
     <allow pkg="com.gyeongjung.collector" local-only="true"/>
 
     <subpackage name="shared">
@@ -20,6 +21,10 @@
         <allow pkg="com.gyeongjung.shared"/>
     </subpackage>
 
+    <subpackage name="station">
+        <allow pkg="com.gyeongjung.station"/>
+        <allow pkg="com.gyeongjung.shared"/>
+    </subpackage>
     <!-- 다른 모듈은 루트 패키지의 클래스만 쓴다. 소문자로 시작하는 하위 패키지는 내부용이라 먼저 막는다 -->
     <subpackage name="collector">
         <allow pkg="com.gyeongjung.collector"/>
