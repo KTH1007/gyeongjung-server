@@ -36,6 +36,12 @@ class InMemoryCollectionGapStore implements CollectionGapStore {
     }
 
     @Override
+    public void recordClosed(Instant startedAt, Instant endedAt, String reason) {
+        open(startedAt, reason);
+        close(startedAt, endedAt);
+    }
+
+    @Override
     public Optional<Instant> latestOpenStart() {
         if (failOnReconcile) {
             throw new IllegalStateException("DB 장애");

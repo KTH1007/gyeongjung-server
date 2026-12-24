@@ -1,3 +1,5 @@
 package com.gyeongjung.collector.application;
 
-public record CollectResult(int fetched, int stored, int skipped) {}
+import java.time.Instant;
+
+public record CollectResult(int fetched, int stored, int skipped, Instant fetchedAt) {}

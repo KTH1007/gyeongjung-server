@@ -14,6 +14,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +29,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest(properties = "logging.file.name=build/test-logs/gyeongjung.log")
 class JdbcPositionEventStoreIT extends MySqlContainerSupport {
@@ -34,6 +40,9 @@ class JdbcPositionEventStoreIT extends MySqlContainerSupport {
 
     @Autowired JdbcTemplate jdbcTemplate;
     @Autowired RawPositionEventTestRepository events;
+    @Autowired TransactionTemplate transactions;
+
+    private final CyclicBarrier together = new CyclicBarrier(2);
 
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     private JdbcPositionEventStore store;
@@ -61,7 +70,8 @@ class JdbcPositionEventStoreIT extends MySqlContainerSupport {
     @AfterEach
     void clean() {
         ((Logger) LoggerFactory.getLogger(JdbcPositionEventStore.class)).detachAppender(logs);
-        jdbcTemplate.update("delete from raw_position_event");
+        // delete로 비우면 지운 자리의 잠금 때문에 이어지는 동시 저장이 가끔 교착으로 실패한다.
+        jdbcTemplate.execute("truncate table raw_position_event");
         jdbcTemplate.update("delete from api_call_ledger");
     }
 
@@ -122,6 +132,45 @@ class JdbcPositionEventStoreIT extends MySqlContainerSupport {
         assertThat(row.getPolledAt()).isEqualTo(CLOCK.instant());
     }
 
+    // 잠금을 잃은 worker가 받아 둔 응답을 마저 저장하는 동안 새 worker도 저장하는 상황이다.
+    @Test
+    void 두_수집이_같은_위치를_다른_순서로_동시에_저장해도_둘_다_성공하고_한_벌만_남는다() throws Exception {
+        // given
+        int rounds = 20;
+        List<PositionEvent> snapshot = firstSnapshot();
+        List<Callable<Integer>> collects =
+                List.of(savingTogether(snapshot), savingTogether(snapshot.reversed()));
+
+        try (ExecutorService workers = Executors.newFixedThreadPool(2)) {
+            for (int round = 0; round < rounds; round++) {
+                clean();
+
+                // when
+                List<Future<Integer>> done = workers.invokeAll(collects);
+                int stored = done.get(0).get() + done.get(1).get();
+
+                // then
+                assertThat(stored).isEqualTo(snapshot.size());
+                assertThat(rowCount()).isEqualTo(snapshot.size());
+            }
+        }
+    }
+
+    // 넣는 순서는 교착을 피하려고 정한 것이라, 받는 쪽에는 시간 순서로 돌려준다.
+    @Test
+    void 저장한_위치를_받은_시각_순서로_돌려준다() {
+        // given: 유니크 키 순서로는 나중 위치(역 ID가 더 작다)가 먼저다
+        PositionEvent first = firstSnapshot().getFirst();
+        PositionEvent earlier = at(first, "1063075320", first.receivedAt());
+        PositionEvent later = at(first, "1063075319", first.receivedAt().plusSeconds(60));
+
+        // when
+        List<PositionEvent> saved = store.saveNewOnly(List.of(later, earlier), CLOCK.instant());
+
+        // then
+        assertThat(saved).containsExactly(earlier, later);
+    }
+
     @Test
     void 빈_목록이면_아무것도_하지_않는다() {
         // when
@@ -130,6 +179,28 @@ class JdbcPositionEventStoreIT extends MySqlContainerSupport {
         // then
         // 빈 목록으로 IN () 조회를 만들면 SQL 문법 오류가 난다.
         assertThat(saved).isEmpty();
+    }
+
+    private static PositionEvent at(PositionEvent event, String stationId, Instant receivedAt) {
+        return new PositionEvent(
+                event.trainNo(),
+                stationId,
+                event.stationName(),
+                event.status(),
+                event.direction(),
+                event.destinationId(),
+                event.destinationName(),
+                event.express(),
+                event.lastCar(),
+                receivedAt);
+    }
+
+    private Callable<Integer> savingTogether(List<PositionEvent> snapshot) {
+        return () -> {
+            together.await();
+            return transactions.execute(
+                    status -> store.saveNewOnly(snapshot, CLOCK.instant()).size());
+        };
     }
 
     private int collect(int times) {

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import com.gyeongjung.collector.Direction;
 import com.gyeongjung.collector.PositionEvent;
 import com.gyeongjung.collector.TrainStatus;
+import com.gyeongjung.shared.AppTimeZone;
 import com.gyeongjung.shared.MySqlContainerSupport;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
@@ -38,6 +39,7 @@ class JpaCollectionGapStoreIT extends MySqlContainerSupport {
     void clean() {
         jdbcTemplate.update("delete from collection_gap");
         jdbcTemplate.update("delete from raw_position_event");
+        jdbcTemplate.update("delete from api_call_ledger");
     }
 
     @Test
@@ -124,6 +126,34 @@ class JpaCollectionGapStoreIT extends MySqlContainerSupport {
         assertThat(store.latestOpenStart()).contains(TEN);
     }
 
+    // 커밋은 됐는데 응답을 못 받으면 GapTracker가 같은 기록을 다시 보낸다.
+    @Test
+    void 이미_기록한_갭을_다시_열어도_한_행만_남는다() {
+        // given
+        store.open(TEN, "TRANSPORT");
+
+        // when
+        store.open(TEN, "TRANSPORT");
+
+        // then
+        assertThat(gaps()).hasSize(1);
+    }
+
+    @Test
+    void 지난_끊김은_닫힌_행_하나로_남고_다시_기록해도_늘지_않는다() {
+        // when
+        store.recordClosed(TEN, TEN.plusSeconds(390), "TRANSPORT");
+        store.recordClosed(TEN, TEN.plusSeconds(390), "TRANSPORT");
+
+        // then
+        assertThat(gaps())
+                .extracting(
+                        CollectionGapEntity::getStartedAt,
+                        CollectionGapEntity::getEndedAt,
+                        CollectionGapEntity::getReason)
+                .containsExactly(tuple(TEN, TEN.plusSeconds(390), "TRANSPORT"));
+    }
+
     @Test
     void 닫힌_갭만_있으면_열린_갭이_없다() {
         // given
@@ -157,9 +187,35 @@ class JpaCollectionGapStoreIT extends MySqlContainerSupport {
     }
 
     @Test
+    void 새_위치_없이_성공한_수집도_마지막_수집_시각으로_본다() {
+        // given
+        JdbcPositionEventStore positions = new JdbcPositionEventStore(jdbcTemplate);
+        positions.saveNewOnly(List.of(position("1001")), TEN);
+        recordSuccessAt(TEN.plusSeconds(600));
+
+        // when & then
+        assertThat(store.lastCollectedBefore(TEN.plusSeconds(720))).contains(TEN.plusSeconds(600));
+    }
+
+    @Test
+    void 기준_시각_뒤의_성공이_장부를_덮었으면_저장된_위치로_본다() {
+        // given
+        JdbcPositionEventStore positions = new JdbcPositionEventStore(jdbcTemplate);
+        positions.saveNewOnly(List.of(position("1001")), TEN);
+        recordSuccessAt(TEN.plusSeconds(600));
+
+        // when & then
+        assertThat(store.lastCollectedBefore(TEN.plusSeconds(600))).contains(TEN);
+    }
+
+    @Test
     void 저장된_위치가_없으면_마지막_수집_시각이_없다() {
         // when & then
         assertThat(store.lastCollectedBefore(TEN)).isEmpty();
+    }
+
+    private void recordSuccessAt(Instant at) {
+        new JdbcApiCallLedger(jdbcTemplate).recordSuccess(AppTimeZone.inKst(at).toLocalDate(), at);
     }
 
     private static PositionEvent position(String trainNo) {

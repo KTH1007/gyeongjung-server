@@ -83,6 +83,20 @@ class GapTrackerTest {
                 });
     }
 
+    // 열기와 닫기로 나눠 쓰면 그 사이에 죽었을 때 열린 갭이 남아, 다시 뜬 시각까지 끊긴 것으로 늘어난다.
+    @Test
+    void 지난_끊김은_열린_상태를_거치지_않고_한_번에_기록한다() {
+        // given
+        tracker.onSuccess(kst(10, 0, 0));
+        tracker.onFailure(kst(10, 5, 0), "TRANSPORT");
+
+        // when
+        tracker.onSuccess(kst(10, 6, 30));
+
+        // then
+        assertThat(store.recordedClosed).containsExactly(kst(10, 0, 0));
+    }
+
     @Test
     void 회복하면_갭을_닫고_복구를_한_번_알린다() {
         // given
@@ -399,6 +413,7 @@ class GapTrackerTest {
 
         private final List<Opened> opened = new ArrayList<>();
         private final List<Instant> closed = new ArrayList<>();
+        private final List<Instant> recordedClosed = new ArrayList<>();
         // 열린 적 없는 갭을 닫으면 실제 저장소는 조용히 넘어가서, 시험에서는 바로 드러나게 던진다.
         private final Set<Instant> openStarts = new HashSet<>();
         private boolean failOnOpen;
@@ -425,6 +440,16 @@ class GapTrackerTest {
             if (!openStarts.remove(startedAt) && !leftover) {
                 throw new AssertionError("열린 적 없는 갭을 닫음: " + startedAt);
             }
+            closed.add(endedAt);
+        }
+
+        @Override
+        public void recordClosed(Instant startedAt, Instant endedAt, String reason) {
+            if (failOnOpen || failOnClose) {
+                throw new IllegalStateException("DB 장애");
+            }
+            recordedClosed.add(startedAt);
+            opened.add(new Opened(startedAt, reason));
             closed.add(endedAt);
         }
 

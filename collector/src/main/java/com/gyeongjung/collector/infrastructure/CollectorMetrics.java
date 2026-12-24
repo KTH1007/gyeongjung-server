@@ -8,7 +8,6 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
 import lombok.extern.slf4j.Slf4j;
 
@@ -57,7 +56,7 @@ public final class CollectorMetrics implements PollMetrics {
     }
 
     @Override
-    public void recordPolled(CollectResult result, Instant fetchedAt) {
+    public void recordPolled(CollectResult result) {
         if (result.fetched() == 0) {
             noData.increment();
         } else {
@@ -65,7 +64,7 @@ public final class CollectorMetrics implements PollMetrics {
         }
         eventsNew.increment(result.stored());
         rowsSkipped.increment(result.skipped());
-        lastSuccessSeconds = fetchedAt.toEpochMilli() / MILLIS_PER_SECOND;
+        lastSuccessSeconds = result.fetchedAt().toEpochMilli() / MILLIS_PER_SECOND;
         readDailyCalls();
     }
 

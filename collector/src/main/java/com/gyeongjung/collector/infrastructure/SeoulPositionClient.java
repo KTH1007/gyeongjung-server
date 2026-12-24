@@ -88,6 +88,11 @@ public class SeoulPositionClient implements PositionSource {
                         .map(SeoulPositionRow::toEvent)
                         .flatMap(Optional::stream)
                         .toList();
+        if (events.isEmpty() && !rows.isEmpty()) {
+            // 응답 형식이 바뀐 것이다. 빈 결과로 넘기면 수집 성공으로 남아 끊김 알림이 가지 않는다.
+            throw PositionSourceException.malformed(
+                    "서울 위치 " + rows.size() + "건을 하나도 해석하지 못했다", null);
+        }
         return new PositionSnapshot(fetchedAt, events, rows.size() - events.size());
     }
 

@@ -12,9 +12,9 @@ class InMemoryPollMetrics implements PollMetrics {
     private int failures;
 
     @Override
-    public void recordPolled(CollectResult result, Instant fetchedAt) {
+    public void recordPolled(CollectResult result) {
         polled.add(result);
-        lastFetchedAt = fetchedAt;
+        lastFetchedAt = result.fetchedAt();
     }
 
     @Override

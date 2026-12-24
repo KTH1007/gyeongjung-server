@@ -166,6 +166,22 @@ class SeoulPositionClientTest {
         assertThat(snapshot.skippedRows()).isEqualTo(2);
     }
 
+    // 서울이 필드 이름을 바꾸면 이렇게 된다. 빈 결과로 넘기면 수집 성공으로 남아 아무도 모른다.
+    @Test
+    void 행이_있는데_하나도_해석하지_못하면_실패다() {
+        // given
+        String body =
+                SeoulResponses.fromFixture(
+                        0, rows -> rows.forEach(row -> ((ObjectNode) row).remove("trainNo")));
+        seoul.stubFor(get(anyUrl()).willReturn(seoulJson(body)));
+
+        // when & then
+        assertThatThrownBy(() -> client().fetch())
+                .isInstanceOfSatisfying(
+                        PositionSourceException.class,
+                        e -> assertThat(e.getKind()).isEqualTo(Kind.MALFORMED));
+    }
+
     static Stream<Arguments> brokenRows() {
         Stream<Arguments> missing =
                 REQUIRED_FIELDS.stream()

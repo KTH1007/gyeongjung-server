@@ -34,7 +34,7 @@ class CollectorMetricsTest {
     @Test
     void 위치를_받으면_success와_새_위치와_버린_행이_오른다() {
         // when
-        metrics.recordPolled(new CollectResult(26, 20, 3), FETCHED_AT);
+        metrics.recordPolled(new CollectResult(26, 20, 3, FETCHED_AT));
 
         // then
         assertThat(polls("success")).isEqualTo(1);
@@ -46,7 +46,7 @@ class CollectorMetricsTest {
     @Test
     void 빈_응답은_no_data로_세고_마지막_성공_시각은_바뀐다() {
         // when
-        metrics.recordPolled(new CollectResult(0, 0, 0), FETCHED_AT);
+        metrics.recordPolled(new CollectResult(0, 0, 0, FETCHED_AT));
 
         // then
         assertThat(polls("no_data")).isEqualTo(1);
@@ -57,7 +57,7 @@ class CollectorMetricsTest {
     @Test
     void 실패는_failure로_세고_마지막_성공_시각은_그대로다() {
         // given
-        metrics.recordPolled(new CollectResult(26, 20, 0), FETCHED_AT);
+        metrics.recordPolled(new CollectResult(26, 20, 0, FETCHED_AT));
 
         // when
         metrics.recordFailed();
@@ -96,7 +96,7 @@ class CollectorMetricsTest {
     @Test
     void 지표를_읽을_때는_장부를_조회하지_않는다() {
         // given
-        metrics.recordPolled(new CollectResult(26, 20, 0), FETCHED_AT);
+        metrics.recordPolled(new CollectResult(26, 20, 0, FETCHED_AT));
         int readsAfterPoll = ledger.reads;
 
         // when
@@ -111,7 +111,7 @@ class CollectorMetricsTest {
     void KST_날짜가_바뀌면_오늘_호출_수는_0이다() {
         // given
         ledger.calls.put(LocalDate.parse("2026-12-21"), 3);
-        metrics.recordPolled(new CollectResult(26, 20, 0), FETCHED_AT);
+        metrics.recordPolled(new CollectResult(26, 20, 0, FETCHED_AT));
 
         // when
         clock.set(Instant.parse("2026-12-21T15:00:00Z"));
@@ -140,7 +140,7 @@ class CollectorMetricsTest {
         ledger.failing = true;
 
         // when
-        metrics.recordPolled(new CollectResult(26, 20, 0), FETCHED_AT);
+        metrics.recordPolled(new CollectResult(26, 20, 0, FETCHED_AT));
         metrics.recordFailed();
 
         // then

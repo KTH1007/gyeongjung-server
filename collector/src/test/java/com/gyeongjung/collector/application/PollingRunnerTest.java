@@ -233,6 +233,42 @@ class PollingRunnerTest {
         assertThat(alerts).isEmpty();
     }
 
+    // 이미 다른 worker가 이어받았다. 여기서 연 끊김은 닫을 worker가 없어 다음 재시작 때까지 늘어난다.
+    @Test
+    void 부르는_사이_잠금을_잃었으면_끊김을_세지_않는다() {
+        // given
+        PollingRunner runner = runnerAt(DAYTIME);
+        source.failAlways(PositionSourceException.transport("시간 초과", null));
+        runEvery90Seconds(runner, 3);
+
+        // when
+        source.whileFetching = () -> lock.available = false;
+        clock.set(clock.instant().plusSeconds(90));
+        runner.runOnce();
+
+        // then
+        assertThat(gaps.opened).isEmpty();
+        assertThat(alerts).isEmpty();
+    }
+
+    // DB에 남는 마지막 성공 시각과 같아야 재시작한 worker가 같은 끊김을 알아본다.
+    @Test
+    void 끊김은_응답을_받은_시각부터_센다() {
+        // given
+        PollingRunner runner = runnerAt(DAYTIME);
+        Instant fetchedAt = DAYTIME.plusSeconds(2);
+        source.whileFetching = () -> clock.set(fetchedAt);
+        runner.runOnce();
+
+        // when
+        source.whileFetching = () -> {};
+        source.failAlways(PositionSourceException.transport("시간 초과", null));
+        runEvery90Seconds(runner, 5);
+
+        // then
+        assertThat(gaps.opened).containsExactly(new Opened(fetchedAt, "TRANSPORT"));
+    }
+
     @Test
     void 운행_시간_밖에는_끊김을_세지_않는다() {
         // given
@@ -346,9 +382,10 @@ class PollingRunnerTest {
                 clock);
     }
 
-    private static final class CountingSource implements PositionSource {
+    private final class CountingSource implements PositionSource {
         int calls;
         final List<String> pollIds = new ArrayList<>();
+        Runnable whileFetching = () -> {};
         private RuntimeException nextFailure;
         private RuntimeException alwaysFailure;
 
@@ -369,6 +406,7 @@ class PollingRunnerTest {
         public PositionSnapshot fetch() {
             calls++;
             pollIds.add(MDC.get("pollId"));
+            whileFetching.run();
             if (nextFailure != null) {
                 RuntimeException failure = nextFailure;
                 nextFailure = null;
@@ -377,7 +415,7 @@ class PollingRunnerTest {
             if (alwaysFailure != null) {
                 throw alwaysFailure;
             }
-            return new PositionSnapshot(DAYTIME, List.of(), 0);
+            return new PositionSnapshot(clock.instant(), List.of(), 0);
         }
     }
 
