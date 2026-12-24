@@ -133,6 +133,22 @@ class MigrationCompatibilityTest {
         assertThat(problems).as("옛 버전을 깨뜨릴 수 있는 문장").isEmpty();
     }
 
+    // MySQL은 DDL을 되돌리지 못한다. 한 파일에 둘이면 하나만 적용된 채 멈췄을 때 다시 실행해도 첫 문장에서 실패한다.
+    // V1과 V3는 규칙이 생기기 전에 운영에 적용돼 고칠 수 없다.
+    @Test
+    void 마이그레이션_파일_하나에는_문장도_하나다() throws IOException, URISyntaxException {
+        // when
+        List<String> several = new ArrayList<>();
+        for (Path file : migrationFiles()) {
+            if (MigrationLint.statementCount(Files.readString(file)) > 1) {
+                several.add(file.getFileName().toString());
+            }
+        }
+
+        // then
+        assertThat(several).containsExactly("V1__init.sql", "V3__station_create.sql");
+    }
+
     @Test
     void 옛_버전을_깨뜨리는_문장은_하나도_빠짐없이_잡는다() {
         // when

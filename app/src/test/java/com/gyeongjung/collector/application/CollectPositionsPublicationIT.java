@@ -1,6 +1,7 @@
 package com.gyeongjung.collector.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.gyeongjung.collector.PositionCollected;
@@ -28,6 +29,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.transaction.support.TransactionOperations;
@@ -104,6 +106,25 @@ class CollectPositionsPublicationIT extends MySqlContainerSupport {
         // then
         // 외부 호출 중에 DB 연결을 쥐고 있으면 worker의 풀(5개)을 낭비한다.
         assertThat(source.transactionActiveDuringFetch()).isFalse();
+    }
+
+    @Test
+    void 성공_시각을_남기지_못하면_저장과_발행도_되돌린다() {
+        // given
+        jdbcTemplate.execute(
+                "alter table api_call_ledger add constraint reject_success"
+                        + " check (last_success_at is null)");
+
+        // when
+        try {
+            assertThatThrownBy(useCase::collectOnce).isInstanceOf(DataAccessException.class);
+        } finally {
+            jdbcTemplate.execute("alter table api_call_ledger drop constraint reject_success");
+        }
+
+        // then
+        assertThat(rawRowCount()).isZero();
+        assertThat(publicationCount()).isZero();
     }
 
     private int publicationCount() {
