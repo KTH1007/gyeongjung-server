@@ -54,7 +54,7 @@ class PreflightScriptTest {
                     echo "${FAKE_COMPOSE_VERSION:-v2.29.1}"
                     ;;
                   config)
-                    if [ -n "${FAKE_CONFIG_FAIL:-}" ]; then echo "required variable DB_PASSWORD is missing a value" >&2; exit 1; fi
+                    if [ -n "${FAKE_CONFIG_FAIL:-}" ]; then echo "${FAKE_CONFIG_ERROR:-required variable DB_PASSWORD is missing a value}" >&2; exit 1; fi
                     ;;
                   ps)
                     [ -n "${FAKE_RUNNING:-}" ] && echo some-cid
@@ -292,6 +292,25 @@ class PreflightScriptTest {
         // then
         assertThat(hasFailure(result, "compose 설정")).isTrue();
         assertThat(result.output()).contains("DB_PASSWORD");
+    }
+
+    // 사전 점검의 출력은 공개된 워크플로 로그로 간다. compose는 .env를 읽다 실패하면 그 줄의 값을 오류에 그대로 넣는다.
+    @Test
+    void compose_오류에_섞인_env의_값은_보여주지_않는다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // when
+        Result result =
+                preflight(
+                        temp,
+                        Map.of(
+                                "FAKE_CONFIG_FAIL",
+                                "1",
+                                "FAKE_CONFIG_ERROR",
+                                "failed to read .env: line 7: unterminated quoted value 'FAKE-SECRET"));
+
+        // then
+        assertThat(hasFailure(result, "compose 설정")).isTrue();
+        assertThat(result.output()).doesNotContain("FAKE-SECRET");
     }
 
     @Test

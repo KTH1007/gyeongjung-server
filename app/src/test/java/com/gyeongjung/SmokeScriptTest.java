@@ -6,6 +6,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ class SmokeScriptTest {
             """
             #!/bin/bash
             printf '%s\\n' "$*" >> "$FAKE_CALLS"
+            case "$*" in *"-K -"*) cat >> "$FAKE_CALLS.stdin" ;; esac
             exit 22
             """;
 
@@ -83,7 +85,32 @@ class SmokeScriptTest {
         assertThat(query).contains("http://localhost:9090/api/v1/query");
     }
 
+    // 명령 인자는 같은 서버의 다른 사용자가 프로세스 목록에서 볼 수 있다.
+    @Test
+    void Grafana_비밀번호는_명령_인자가_아니라_표준_입력으로_넘긴다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // when
+        List<String> calls =
+                curlCalls(
+                        temp,
+                        Map.of("EXPECTED_ALERT_RULES", "1", "GRAFANA_ADMIN_PASSWORD", "p\"w\\1"));
+
+        // then
+        assertThat(calls).filteredOn(call -> call.contains("alert-rules")).hasSize(1);
+        assertThat(calls).noneMatch(call -> call.contains("p\"w"));
+        assertThat(Files.readString(temp.resolve("calls.txt.stdin")))
+                .isEqualTo("user = \"admin:p\\\"w\\\\1\"\n");
+    }
+
     private static String firstPrometheusQuery(Path temp, Map<String, String> env)
+            throws IOException, InterruptedException {
+        return curlCalls(temp, env).stream()
+                .filter(line -> line.contains("/api/v1/query"))
+                .findFirst()
+                .orElse("(Prometheus 조회 없음)");
+    }
+
+    private static List<String> curlCalls(Path temp, Map<String, String> env)
             throws IOException, InterruptedException {
         Path calls = Files.createFile(temp.resolve("calls.txt"));
         installFake(temp.resolve("docker"), FAKE_DOCKER);
@@ -105,10 +132,7 @@ class SmokeScriptTest {
             process.destroyForcibly();
         }
         assertThat(finished).as("smoke.sh가 60초 안에 끝나야 한다").isTrue();
-        return Files.readAllLines(calls).stream()
-                .filter(line -> line.contains("/api/v1/query"))
-                .findFirst()
-                .orElse("(Prometheus 조회 없음)");
+        return Files.readAllLines(calls);
     }
 
     private static void installFake(Path file, String script) throws IOException {

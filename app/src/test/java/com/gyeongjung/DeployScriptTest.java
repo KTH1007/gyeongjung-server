@@ -63,7 +63,8 @@ class DeployScriptTest {
                     exit 0
                     ;;
                   logs)
-                    echo "nginx 로그: $(state running_app) emerg"
+                    echo "[emerg] $(state running_app) 설정 오류"
+                    echo "ip=203.0.113.9 GET /"
                     exit 0
                     ;;
                   exec)
@@ -809,7 +810,12 @@ class DeployScriptTest {
         assertThat(result.exitCode()).isEqualTo(20);
         assertThat(result.output()).contains("nginx가 시간 안에 healthy가 되지 않았다");
         // 롤백이 nginx를 이전 설정으로 다시 만들면 실패한 컨테이너의 로그는 사라진다
-        assertThat(result.output()).contains("nginx 로그: " + app(NEW) + " emerg");
+        assertThat(result.output()).contains("[emerg] " + app(NEW));
+        // 배포 로그는 공개라서 방문자 IP가 든 접속 로그는 서버에만 남긴다
+        assertThat(result.output()).doesNotContain("203.0.113.9");
+        assertThat(temp.resolve("home/.gyeongjung/nginx-failed.log"))
+                .content()
+                .contains("203.0.113.9");
         assertThat(result.events())
                 .containsSubsequence(up(NEW), up(OLD), smokeOn(OLD))
                 .doesNotContain(smokeOn(NEW));
@@ -942,6 +948,8 @@ class DeployScriptTest {
         env.put("PATH", temp.resolve("bin") + File.pathSeparator + System.getenv("PATH"));
         env.put("FAKE_STATE", temp.resolve("state").toString());
         env.put("IMAGE_REGISTRY", REGISTRY);
+        // 배포 스크립트가 로그를 홈에 남긴다. 개발자의 홈에 쓰지 않게 한다.
+        env.put("HOME", temp.resolve("home").toString());
         env.put("DEPLOY_POLL_SECONDS", "0");
         env.put("HEALTH_ATTEMPTS", "3");
         env.put("SMOKE_ATTEMPTS", "3");

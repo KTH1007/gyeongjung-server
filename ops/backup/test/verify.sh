@@ -187,6 +187,12 @@ check_next '2026-11-24 13:10:01' '2026-11-24 19:10'
 check_next '2026-11-24 19:10:01' '2026-11-25 01:10'
 check_next '2026-11-24 23:59:59' '2026-11-25 01:10'
 
+echo "[8b] 웹훅 주소를 명령 인자로 넘기지 않는다"
+box sh -c 'mkdir -p /tmp/fake && printf "#!/bin/sh\necho \"\$*\" > /tmp/fake/args\ncat > /tmp/fake/stdin\n" > /tmp/fake/curl && chmod +x /tmp/fake/curl'
+$DC exec -T -e DB_PASSWORD=wrong -e PATH="/tmp/fake:$(box sh -c 'echo $PATH' | tr -d '\r')" backup /ops/backup/backup.sh >/dev/null 2>&1
+if box grep -q "백업 실패" /tmp/fake/args && ! box grep -q "18099" /tmp/fake/args && box grep -q "18099/hook" /tmp/fake/stdin; then pass "웹훅 주소는 표준 입력으로만 간다"; else fail "웹훅 주소가 명령 인자에 있거나 전달되지 않았다"; fi
+box rm -rf /tmp/fake
+
 echo "[9] 비밀번호가 로그와 알림에 새지 않는다"
 log_lines=$($DC logs backup 2>&1 | grep -c .)
 if [ "${log_lines:-0}" -lt 5 ] || [ "$(hooks)" -lt 1 ]; then

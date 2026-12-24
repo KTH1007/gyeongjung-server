@@ -187,7 +187,9 @@ if [ -z "$compose_available" ]; then
 elif config_output=$(docker compose -p gyeongjung config -q 2>&1); then
     ok "compose 설정"
 else
-    fail "compose 설정" "$(echo "$config_output" | head -n 3 | tr '\n' ' ')"
+    # 오류 원문에는 .env의 값이 섞여 나올 수 있고, 이 출력은 공개된 워크플로 로그로 간다. 변수 이름만 든 부분만 보인다.
+    missing=$(echo "$config_output" | grep -oE 'required variable [A-Z0-9_]+ is missing a value' | head -n 1)
+    fail "compose 설정" "${missing:-설정을 읽지 못했다. 원인은 서버에서 docker compose -p gyeongjung config -q로 본다}"
 fi
 
 # 9. 레지스트리. 인증 전에는 401이 정상 응답이다.
