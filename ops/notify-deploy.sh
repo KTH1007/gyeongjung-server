@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # 배포 결과를 디스코드로 알린다(#61). 배포 워크플로의 마지막 잡이 부른다. 자동 배포는 사람이 지켜보지 않으므로 결과를 따로 알린다.
 # 환경변수: DISCORD_WEBHOOK_URL(없으면 보내지 않음), DEPLOY_CODE(ops/remote-deploy.sh의 종료 코드, 비면 배포 단계까지 가지 못함),
-#           TAG(배포한 커밋), RUN_URL(워크플로 실행 주소)
+#           DEPLOY_RESULT(배포 잡의 결과), TAG(배포한 커밋), RUN_URL(워크플로 실행 주소)
 # 종료 코드: 0 보냄 또는 보낼 것이 없음, 1 보내지 못함
 set -uo pipefail
 
 code=${DEPLOY_CODE:-}
 tag=${TAG:-}
+# 배포 잡이 시간 초과나 러너 문제로 끊기면 종료 코드를 남기지 못한다. 서버는 교체 중일 수 있어서 결과를 모른다고 알린다.
+if [ -z "$code" ] && [ "${DEPLOY_RESULT:-skipped}" != skipped ]; then code=255; fi
 case $code in
     4) echo "배포할 변경이 없어서 알리지 않는다"; exit 0 ;;
     0) message="배포 성공" ;;

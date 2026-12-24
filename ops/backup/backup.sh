@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 한 번의 백업. DB를 덤프해 gzip으로 저장하고, 지표를 남기고, 오래된 백업을 지우고, 서버 밖으로 복사한다.
-# 어느 단계든 실패하면 디스코드로 알리고 0이 아닌 코드로 끝난다.
+# 어느 단계든 실패하면 디스코드로 알린다.
+# 종료 코드: 0 성공, 1 백업 실패, 3 서버 안 백업은 저장했지만 뒤처리(정리, 서버 밖 복사) 실패
 set -uo pipefail
 
 DB_HOST=${DB_HOST:-mysql}
@@ -11,6 +12,7 @@ RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
 MAX_TOTAL_BYTES=${BACKUP_MAX_TOTAL_BYTES:-2147483648}
 KEEP_NEWEST=4
 OFFSITE_URL=${OFFSITE_URL:-}
+OFFSITE_TIMEOUT_SECONDS=${OFFSITE_TIMEOUT_SECONDS:-300}
 ENVIRONMENT_NAME=${ENVIRONMENT_NAME:-local}
 DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL:-}
 : "${DB_USERNAME:?DB_USERNAME이 필요하다}" "${DB_PASSWORD:?DB_PASSWORD가 필요하다}"
@@ -34,7 +36,7 @@ notify() {
 stamp=$(date -u +%Y%m%d-%H%M%S)
 name="gyeongjung-${stamp}.sql.gz"
 final="${BACKUP_DIR}/${name}"
-partial="${BACKUP_DIR}/.${name}.partial"
+partial="${BACKUP_DIR}/.${name}.$$.partial"
 # 중간에 실패해도 반쯤 쓰인 파일이 백업처럼 남지 않게 한다. 점으로 시작해서 목록과 보관 정리에 잡히지 않는다.
 trap 'rm -f "$partial"' EXIT
 
@@ -53,7 +55,7 @@ prune_over_limit() {
     local IFS=$'\n'
     for file in $(ls -1r "$BACKUP_DIR"/gyeongjung-*.sql.gz); do
         if ! bytes=$(stat -c %s "$file"); then
-            # 동시에 도는 다른 백업이 먼저 지운 것이면 실패가 아니다. 실패로 끝나면 배포가 멈춘다.
+            # 동시에 도는 다른 백업이 먼저 지운 것이면 실패가 아니다.
             [ -e "$file" ] && return 1
             continue
         fi
@@ -106,12 +108,12 @@ deleted=$(find "$BACKUP_DIR" -maxdepth 1 -ignore_readdir_race -type f -name 'gye
 if [ "$retention_code" -eq 0 ]; then
     log "보관 기간(${RETENTION_DAYS}일)이 지난 백업 ${deleted}개 삭제"
 else
-    exit_code=1
+    exit_code=3
     log "보관 정리 실패: find 종료 코드 ${retention_code}"
     notify "보관 정리 실패: find 종료 코드 ${retention_code}. 오래된 백업이 쌓일 수 있다. 새 백업은 저장됨"
 fi
 if ! prune_over_limit; then
-    exit_code=1
+    exit_code=3
     log "용량 정리 실패 (상한 ${MAX_TOTAL_BYTES})"
     notify "용량 정리 실패. 백업이 디스크를 계속 채울 수 있다. 새 백업은 저장됨"
 fi
@@ -122,12 +124,13 @@ if [ -z "$OFFSITE_URL" ]; then
 fi
 # 업로드 전용 키는 버킷을 만들거나 확인할 권한이 없으므로 그 확인을 건너뛴다. copyto는 올리기만 하고 지우지 않는다.
 export RCLONE_S3_NO_CHECK_BUCKET=true
-if rclone copyto --quiet --config /dev/null "$final" "${OFFSITE_URL%/}/${name}"; then
-    log "서버 밖 복사 완료: ${OFFSITE_URL%/}/${name}"
+# 응답 없이 멈추면 바깥의 시간 상한이 이 스크립트까지 끝내서 실패를 알리지 못한다. 그래서 복사에만 더 짧은 상한을 둔다.
+if timeout -k 10 "$OFFSITE_TIMEOUT_SECONDS" rclone copyto --quiet --config /dev/null "$final" "${OFFSITE_URL%/}/${name}"; then
+    log "서버 밖 복사 완료: ${name}"
 else
     code=$?
-    log "서버 밖 복사 실패: rclone 종료 코드 ${code}"
-    notify "서버 밖 복사 실패: ${name} (rclone 종료 코드 ${code}). 서버 안 백업은 저장됨"
-    exit 1
+    log "서버 밖 복사 실패: 종료 코드 ${code}, 124면 시간 초과"
+    notify "서버 밖 복사 실패: ${name} (종료 코드 ${code}, 124면 시간 초과). 서버 안 백업은 저장됨"
+    exit 3
 fi
 exit "$exit_code"

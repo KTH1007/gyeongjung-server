@@ -56,6 +56,17 @@ class NotifyDeployScriptTest {
         assertThat(wrong).as("안내가 틀린 종료 코드").isEmpty();
     }
 
+    // 배포 잡이 30분 시간 초과로 끊기면 종료 코드가 없다. 서버는 교체 중일 수 있다.
+    @Test
+    void 배포_잡이_끊겨_종료_코드가_없으면_서버가_그대로라고_하지_않는다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // when
+        notify(temp, Map.of("DEPLOY_CODE", "", "DEPLOY_RESULT", "cancelled"));
+
+        // then
+        assertThat(content(temp)).contains("배포 결과를 확인하지 못했다").doesNotContain("바뀌지 않았다");
+    }
+
     @Test
     void 커밋과_실행_주소를_담고_웹훅_주소는_명령_인자와_출력에_남기지_않는다(@TempDir Path temp)
             throws IOException, InterruptedException {

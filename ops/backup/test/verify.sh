@@ -172,7 +172,19 @@ if [ "$code" -eq 0 ] && [ -n "$off_sum" ] && [ "$local_sum" = "$off_sum" ]; then
 if box test -e /offsite/keepme.txt; then pass "복사만 하고 기존 파일은 지우지 않는다 (업로드 전용 키로도 동작)"; else fail "서버 밖 저장소의 기존 파일이 지워졌다"; fi
 hooks_before=$(hooks)
 $DC exec -T -e OFFSITE_URL=/dev/null/unwritable backup /ops/backup/backup.sh >/dev/null 2>&1; code=$?
-if [ "$code" -ne 0 ] && [ "$(hooks)" -gt "$hooks_before" ] && tail -1 "$HOOKS" | grep -q "서버 밖 복사 실패"; then pass "서버 밖 복사가 실패하면 알림이 온다"; else fail "서버 밖 복사 실패가 알림으로 안 왔다 (종료 ${code})"; fi
+if [ "$code" -eq 3 ] && [ "$(hooks)" -gt "$hooks_before" ] && tail -1 "$HOOKS" | grep -q "서버 밖 복사 실패"; then pass "서버 밖 복사가 실패하면 알림이 오고 3으로 끝난다 (배포는 이 코드를 보고 계속한다)"; else fail "서버 밖 복사 실패가 알림으로 안 왔다 (종료 ${code})"; fi
+
+# 응답 없이 멈춘 복사를 바깥의 시간 상한이 끝내면 알림을 보낼 틈이 없다
+box sh -c 'mkdir -p /tmp/fake && printf "#!/bin/sh\nexec sleep 60\n" > /tmp/fake/rclone && chmod +x /tmp/fake/rclone'
+hooks_before=$(hooks)
+$DC exec -T -e OFFSITE_URL=/offsite -e OFFSITE_TIMEOUT_SECONDS=2 -e PATH="/tmp/fake:$(box sh -c 'echo $PATH' | tr -d '\r')" backup timeout 20 /ops/backup/backup.sh >/dev/null 2>&1; code=$?
+if [ "$code" -eq 3 ] && [ "$(hooks)" -gt "$hooks_before" ] && tail -1 "$HOOKS" | grep -q "서버 밖 복사 실패"; then pass "서버 밖 복사가 멈춰도 시간 안에 끝내고 알림이 온다"; else fail "멈춘 서버 밖 복사가 알림 없이 끝났다 (종료 ${code})"; fi
+# 덤프가 멈춰 시간 상한에 걸려도 쓰다 만 파일은 스스로 치운다
+box sh -c 'printf "#!/bin/sh\nexec sleep 60\n" > /tmp/fake/mysqldump && chmod +x /tmp/fake/mysqldump'
+$DC exec -T -e PATH="/tmp/fake:$(box sh -c 'echo $PATH' | tr -d '\r')" backup timeout 2 /ops/backup/backup.sh >/dev/null 2>&1; code=$?
+partials=$(box sh -c 'ls -A /backups | grep -c partial' | tr -d '[:space:]')
+if [ "$code" -eq 124 ] && [ "$partials" = 0 ]; then pass "시간 상한에 걸린 백업은 쓰다 만 파일을 남기지 않는다"; else fail "쓰다 만 파일이 남았거나 끝나지 않았다 (종료 ${code}, 파일 ${partials}개)"; fi
+box rm -rf /tmp/fake
 
 echo "[8] 일정 계산 (04:10, 10:10, 16:10, 22:10 KST = 19:10, 01:10, 07:10, 13:10 UTC)"
 check_next() {

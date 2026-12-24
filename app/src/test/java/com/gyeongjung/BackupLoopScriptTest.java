@@ -26,7 +26,8 @@ class BackupLoopScriptTest {
             echo start >> "$FAKE_STATE/starts.log"
             case "${FAKE_MODE:-ok}" in
               hang)
-                touch "$BACKUP_DIR/.gyeongjung-test.partial"
+                touch -t 202001010000 "$BACKUP_DIR/.gyeongjung-test.partial"
+                touch "$BACKUP_DIR/.gyeongjung-deploying.partial"
                 ( sleep 3; touch "$FAKE_STATE/child-survived" ) &
                 wait ;;
               ignore-term)
@@ -83,6 +84,8 @@ class BackupLoopScriptTest {
         assertThat(lines).anyMatch(line -> line.contains("시간 상한"));
         // 남으면 백업처럼 보이지 않으면서 디스크만 쓴다.
         assertThat(Files.exists(temp.resolve("backups/.gyeongjung-test.partial"))).isFalse();
+        // 동시에 도는 배포 직전 백업이 쓰고 있는 파일을 지우면 그 배포가 멈춘다.
+        assertThat(temp.resolve("backups/.gyeongjung-deploying.partial")).exists();
         // 백업이 띄운 자식(mysqldump 같은)까지 함께 끝나야 한다. 남으면 다음 백업과 겹친다.
         assertThat(Files.exists(temp.resolve("child-survived"))).isFalse();
     }

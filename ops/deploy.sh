@@ -30,6 +30,7 @@ health_attempts=${HEALTH_ATTEMPTS:-36}
 smoke_attempts=${SMOKE_ATTEMPTS:-20}
 smoke_command=${SMOKE_COMMAND:-ops/smoke.sh}
 prune_command=${PRUNE_COMMAND:-ops/prune-images.sh}
+backup_timeout=${DEPLOY_BACKUP_TIMEOUT_SECONDS:-600}
 rolling_command=${ROLLING_COMMAND:-ops/rolling.sh}
 sync_command=${SYNC_COMMAND:-ops/sync-repo.sh}
 
@@ -170,13 +171,19 @@ for image in "$new_app" "$new_backup"; do
 done
 
 # 2. 배포 직전 백업. 이미지를 받는 동안 쌓인 변경이 빠지지 않게 교체 직전에 한다.
-#    mysql이 아직 없는 첫 배포는 백업할 것이 없다. 실패하면 아무것도 바꾸지 않고 멈춘다.
-if [ -n "$(compose ps -q mysql 2>/dev/null)" ]; then
+#    mysql이 아직 없는 첫 배포는 백업할 것이 없다. 멈춰 있는 mysql을 첫 배포로 보지 않게 -a로 찾는다.
+#    시간 상한이 없으면 백업이 멈췄을 때 배포 락을 계속 쥐어 롤백까지 막힌다.
+if [ -n "$(compose ps -aq mysql 2>/dev/null)" ]; then
     echo "배포 직전 백업"
-    if ! compose exec -T backup /ops/backup/backup.sh; then
-        echo "배포 직전 백업에 실패해서 배포하지 않는다" >&2
-        exit 10
-    fi
+    compose exec -T backup timeout -k 10 "$backup_timeout" /ops/backup/backup.sh
+    case $? in
+        0) ;;
+        3) echo "서버 안 백업은 저장됐고 뒤처리만 실패해서 배포를 계속한다. 백업 알림을 확인한다" >&2 ;;
+        *)
+            echo "배포 직전 백업에 실패해서 배포하지 않는다" >&2
+            exit 10
+            ;;
+    esac
 else
     echo "mysql이 아직 없는 첫 배포라 백업을 건너뛴다"
 fi
