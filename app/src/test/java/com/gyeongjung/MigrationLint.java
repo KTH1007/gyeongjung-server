@@ -1,6 +1,7 @@
 package com.gyeongjung;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -58,6 +59,12 @@ final class MigrationLint {
             found.addAll(describe(part.replaceAll("\\s+", " ").trim()));
         }
         return found;
+    }
+
+    static long statementCount(String sql) {
+        return Arrays.stream(withoutStringsAndComments(sql).split(";"))
+                .filter(statement -> !statement.isBlank())
+                .count();
     }
 
     private static List<String> describe(String statement) {

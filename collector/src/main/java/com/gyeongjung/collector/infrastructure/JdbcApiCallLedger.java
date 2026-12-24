@@ -23,10 +23,12 @@ public class JdbcApiCallLedger implements ApiCallLedger {
                     + " where call_date = ? and calls < ?";
 
     // 녹화본 재생은 호출 예산을 쓰지 않아 그날 행이 없을 수 있다. 그때도 호출 수는 0으로 둔다.
+    // 잠금을 잃은 worker가 늦게 끝나도 새 시각을 옛 시각으로 되돌리지 않게 큰 값을 남긴다.
     private static final String RECORD_SUCCESS =
             "insert into api_call_ledger (call_date, calls, last_success_at, created_at, updated_at)"
                     + " values (?, 0, ?, ?, ?)"
-                    + " on duplicate key update last_success_at = ?, updated_at = ?";
+                    + " on duplicate key update last_success_at ="
+                    + " greatest(coalesce(last_success_at, ?), ?), updated_at = ?";
 
     private final JdbcTemplate jdbc;
 
@@ -50,6 +52,6 @@ public class JdbcApiCallLedger implements ApiCallLedger {
     @Override
     public void recordSuccess(LocalDate kstDate, Instant at) {
         LocalDateTime utc = LocalDateTime.ofInstant(at, ZoneOffset.UTC);
-        jdbc.update(RECORD_SUCCESS, kstDate, utc, utc, utc, utc, utc);
+        jdbc.update(RECORD_SUCCESS, kstDate, utc, utc, utc, utc, utc, utc);
     }
 }

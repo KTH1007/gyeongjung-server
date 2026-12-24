@@ -133,6 +133,18 @@ class JdbcRecentPositionsIT extends MySqlContainerSupport {
     }
 
     @Test
+    void 늦게_끝난_옛_수집이_성공_시각을_되돌리지_않는다() {
+        // given
+        ledger.recordSuccess(DAY, NOON);
+
+        // when
+        ledger.recordSuccess(DAY, NOON.minusSeconds(600));
+
+        // then
+        assertThat(recent.lastCollectedAt()).contains(NOON);
+    }
+
+    @Test
     void 성공한_적이_없으면_마지막_수집_시각이_비어_있다() {
         // given
         ledger.tryIncrement(DAY, 950, NOON);
