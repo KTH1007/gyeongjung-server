@@ -43,13 +43,14 @@ if [ "${1:-}" = "--next" ]; then
 fi
 
 # timeout은 상한을 넘기면 124(TERM으로 끝남), KILL까지 갔으면 137로 끝난다.
-# 중단된 백업의 .partial 파일은 다음 시작 때까지 디스크를 쓰므로 바로 치운다.
+# 강제로 끝난 백업의 .partial 파일은 다음 시작 때까지 디스크를 쓰므로 치운다. 동시에 도는 배포 직전 백업의 파일을 지우지 않게
+# 그 백업의 시간 상한(10분, ops/deploy.sh)보다 오래 쓰이지 않은 것만 고른다.
 run_backup() {
     timeout -k "$BACKUP_KILL_AFTER_SECONDS" "$BACKUP_TIMEOUT_SECONDS" "$BACKUP_COMMAND"
     code=$?
     if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
         log "백업이 ${BACKUP_TIMEOUT_SECONDS}초(시간 상한)를 넘겨 중단했다. 다음 일정에 다시 시도한다"
-        rm -f "${BACKUP_DIR}"/.gyeongjung-*.partial
+        find "$BACKUP_DIR" -maxdepth 1 -name '.gyeongjung-*.partial' -mmin +15 -delete
     elif [ "$code" -ne 0 ]; then
         log "백업이 실패했다. 다음 일정에 다시 시도한다"
     fi

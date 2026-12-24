@@ -52,7 +52,9 @@ class DeployScriptTest {
                     case "$3" in
                       worker) [ -n "$(state running_app)" ] && echo worker-cid ;;
                       backup) [ -n "$(state running_backup)" ] && echo backup-cid ;;
-                      mysql) [ -n "$(state running_mysql)" ] && echo mysql-cid ;;
+                      mysql)
+                        # 진짜 docker처럼 멈춘 컨테이너는 -a를 줘야 보인다.
+                        case "$(state running_mysql)$2" in running* | stopped-aq) echo mysql-cid ;; esac ;;
                       nginx) echo nginx-cid ;;
                     esac
                     exit 0
@@ -68,7 +70,7 @@ class DeployScriptTest {
                     exit 0
                     ;;
                   exec)
-                    [ -n "${FAKE_BACKUP_FAIL:-}" ] && exit 1
+                    [ -n "${FAKE_BACKUP_EXIT:-}" ] && exit "$FAKE_BACKUP_EXIT"
                     echo "backup-run" >> "$FAKE_STATE/events.log"
                     exit 0
                     ;;
@@ -195,12 +197,56 @@ class DeployScriptTest {
         runningOn(temp, OLD);
 
         // when
-        Result result = deploy(temp, Map.of("FAKE_BACKUP_FAIL", "1"), NEW);
+        Result result = deploy(temp, Map.of("FAKE_BACKUP_EXIT", "1"), NEW);
 
         // then
         assertThat(result.exitCode()).isEqualTo(10);
         // 이미지는 받아 두지만 컨테이너는 바꾸지 않는다.
         assertThat(result.events()).containsExactly(pull("server", NEW), pull("backup", NEW));
+    }
+
+    @Test
+    void 멈춘_mysql은_첫_배포로_보지_않고_백업을_시도한다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given
+        runningOn(temp, OLD);
+        Files.writeString(temp.resolve("state/running_mysql"), "stopped");
+
+        // when: mysql이 멈춰 있으면 백업은 실패한다
+        Result result = deploy(temp, Map.of("FAKE_BACKUP_EXIT", "1"), NEW);
+
+        // then
+        assertThat(result.exitCode()).isEqualTo(10);
+        assertThat(result.events()).containsExactly(pull("server", NEW), pull("backup", NEW));
+    }
+
+    // 서버 밖 저장소만 장애여도 멈추면 급한 롤백까지 막힌다. 되돌리는 데 쓰는 백업은 서버 안에 이미 있다.
+    @Test
+    void 백업은_저장됐고_뒤처리만_실패했으면_배포를_계속한다(@TempDir Path temp) throws IOException, InterruptedException {
+        // given
+        runningOn(temp, OLD);
+
+        // when
+        Result result = deploy(temp, Map.of("FAKE_BACKUP_EXIT", "3"), NEW);
+
+        // then
+        assertThat(result.exitCode()).isZero();
+        assertThat(result.output()).contains("뒤처리만 실패");
+        assertThat(result.events()).contains(up(NEW));
+    }
+
+    // 백업이 멈춘 채 기다리면 배포 락이 풀리지 않아 롤백도 시작하지 못한다.
+    @Test
+    void 배포_직전_백업에는_시간_상한이_있다(@TempDir Path temp) throws IOException, InterruptedException {
+        // given
+        runningOn(temp, OLD);
+
+        // when
+        Result result = deploy(temp, Map.of(), NEW);
+
+        // then
+        assertThat(result.calls())
+                .anyMatch(call -> call.contains("backup timeout -k 10 600 /ops/backup/backup.sh"));
     }
 
     @Test

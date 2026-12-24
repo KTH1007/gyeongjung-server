@@ -275,6 +275,8 @@ main에 머지하면 사람이 누르지 않아도 배포된다. 2026-12-15에 �
 | GitHub를 쓸 수 없다 | 서버에서 관리 계정으로 **강제 명령 스크립트를 직접** 부른다(서버가 이미 아는 커밋이면 GitHub 없이 설정 파일도 그 커밋으로 돌아간다): `sudo -H -u gyeongjung-deploy env SSH_ORIGINAL_COMMAND='deploy <이전 태그>' /opt/gyeongjung/ops/ssh-deploy.sh ghcr.io/<소유자>`. sshd가 하는 일(`SSH_ORIGINAL_COMMAND` 설정)을 흉내 내는 것이라 워크플로 배포와 **같은 락**을 잡고(다른 배포가 돌고 있으면 11로 거절), 같은 감사 로그(`deploy.log`)에 남고, 환경도 같게 걸러진다. Compose와 `.env`가 배포 사용자 몫이라 그 사용자로 실행한다. `deploy.sh`를 락 없이 직접 부르지 않는다 |
 | DB 스키마가 이전 버전과 호환되지 않는다 | 이미지만 되돌려서는 안 된다. `docs/runbook.md`의 복구 절차로 배포 직전 백업을 복원하고 이전 이미지로 시작한다 |
 
+**손으로 롤백하기 전에 저장소 변수 `AUTO_DEPLOY`를 `false`로 바꾼다.** 켜 두면 다음 머지가 main의 끝 커밋을 배포해서, 되돌린 문제가 다시 올라간다. 이 스위치는 배포가 시작될 때 한 번만 읽는다. 이미 빌드 중이거나 줄 서 있는 자동 배포는 막지 못하므로, Actions에서 돌고 있거나 대기 중인 deploy 실행이 있는지 보고 취소한 뒤에 롤백한다. 고친 커밋을 머지할 때 `true`로 돌린다.
+
 이전 태그는 서버의 `docker image ls --filter label=project=gyeongjung`에 남아 있는 것(현재와 직전)이거나 GitHub의 이전 deploy 실행 기록에서 찾는다.
 
 ## 롤링 배포와 호환성

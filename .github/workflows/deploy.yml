@@ -161,6 +161,7 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DEPLOY_DISCORD_WEBHOOK_URL }}
           DEPLOY_CODE: ${{ needs.deploy.outputs.code }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
           TAG: ${{ needs.deploy.outputs.tag || needs.build.outputs.tag }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: ops/notify-deploy.sh
