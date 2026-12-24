@@ -39,8 +39,12 @@ public class CollectPositionsUseCase {
         PositionSnapshot snapshot = source.fetch();
         List<PositionEvent> stored = transactions.execute(status -> saveAndPublish(snapshot));
         CollectResult result =
-                new CollectResult(snapshot.events().size(), stored.size(), snapshot.skippedRows());
-        metrics.recordPolled(result, snapshot.fetchedAt());
+                new CollectResult(
+                        snapshot.events().size(),
+                        stored.size(),
+                        snapshot.skippedRows(),
+                        snapshot.fetchedAt());
+        metrics.recordPolled(result);
         return result;
     }
 

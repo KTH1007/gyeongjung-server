@@ -14,8 +14,17 @@ public class JpaCollectionGapStore implements CollectionGapStore {
             "select g from CollectionGapEntity g where g.endedAt is null order by g.startedAt desc";
     private static final String OPEN_STARTED_AT =
             "select g from CollectionGapEntity g where g.startedAt = :startedAt and g.endedAt is null";
+    private static final String SAME_START =
+            "select count(g) from CollectionGapEntity g where g.startedAt = :startedAt";
+    // 장부는 하루에 한 행을 덮어쓴다. 기준 시각 뒤의 성공이 덮었으면 저장된 위치에서 찾는다.
     private static final String LAST_COLLECTED =
-            "select max(e.polledAt) from RawPositionEventEntity e where e.polledAt < :before";
+            """
+            select max(at) from (
+                select max(last_success_at) as at from api_call_ledger where last_success_at < :before
+                union all
+                select max(polled_at) from raw_position_event where polled_at < :before
+            ) collected
+            """;
 
     private final EntityManager entityManager;
     private final TransactionOperations transactions;
@@ -27,8 +36,15 @@ public class JpaCollectionGapStore implements CollectionGapStore {
 
     @Override
     public void open(Instant startedAt, String reason) {
-        transactions.executeWithoutResult(
-                status -> entityManager.persist(new CollectionGapEntity(startedAt, reason)));
+        CollectionGapEntity gap = new CollectionGapEntity(startedAt, reason);
+        transactions.executeWithoutResult(status -> persistOnce(gap));
+    }
+
+    @Override
+    public void recordClosed(Instant startedAt, Instant endedAt, String reason) {
+        CollectionGapEntity gap = new CollectionGapEntity(startedAt, reason);
+        gap.close(endedAt);
+        transactions.executeWithoutResult(status -> persistOnce(gap));
     }
 
     // 시작 시각은 앱 시계(밀리초)나 DB에서 읽은 값이라 DATETIME(3)과 그대로 같다.
@@ -52,11 +68,24 @@ public class JpaCollectionGapStore implements CollectionGapStore {
 
     @Override
     public Optional<Instant> lastCollectedBefore(Instant before) {
-        return Optional.ofNullable(
+        Object last =
                 entityManager
-                        .createQuery(LAST_COLLECTED, Instant.class)
+                        .createNativeQuery(LAST_COLLECTED, Instant.class)
                         .setParameter("before", before)
-                        .getSingleResult());
+                        .getSingleResult();
+        return Optional.ofNullable((Instant) last);
+    }
+
+    // 갭은 수집 잠금을 쥔 worker의 폴링 스레드 하나만 써서, 확인과 저장 사이에 끼어들 곳이 없다.
+    private void persistOnce(CollectionGapEntity gap) {
+        Long recorded =
+                entityManager
+                        .createQuery(SAME_START, Long.class)
+                        .setParameter("startedAt", gap.getStartedAt())
+                        .getSingleResult();
+        if (recorded == 0) {
+            entityManager.persist(gap);
+        }
     }
 
     private void closeStartedAt(Instant startedAt, Instant endedAt) {

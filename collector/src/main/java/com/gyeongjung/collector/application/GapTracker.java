@@ -162,8 +162,7 @@ public final class GapTracker {
                         "%s ~ %s (%d분, 원인 %s)",
                         time(start), time(end), minutes(start, end), reason);
         notifier.notify(new OpsAlert(Severity.INFO, "지난 수집 끊김", detail));
-        unsaved.add(() -> store.open(start, reason));
-        unsaved.add(() -> store.close(start, end));
+        unsaved.add(() -> store.recordClosed(start, end, reason));
     }
 
     private void saveAll() {

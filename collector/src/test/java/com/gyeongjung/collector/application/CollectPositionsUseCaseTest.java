@@ -85,7 +85,7 @@ class CollectPositionsUseCaseTest {
         CollectResult result = useCase.collectOnce();
 
         // then
-        assertThat(result).isEqualTo(new CollectResult(26, 26, 0));
+        assertThat(result).isEqualTo(new CollectResult(26, 26, 0, NOW));
         assertThat(((PositionCollected) published.getFirst()).polledAt()).isEqualTo(NOW);
     }
 
@@ -98,7 +98,7 @@ class CollectPositionsUseCaseTest {
         CollectResult result = empty.collectOnce();
 
         // then
-        assertThat(result).isEqualTo(new CollectResult(0, 0, 0));
+        assertThat(result).isEqualTo(new CollectResult(0, 0, 0, NOW));
         assertThat(store.count()).isZero();
         assertThat(published).isEmpty();
     }
@@ -123,7 +123,7 @@ class CollectPositionsUseCaseTest {
         empty.collectOnce();
 
         // then
-        assertThat(metrics.polled()).containsExactly(new CollectResult(0, 0, 0));
+        assertThat(metrics.polled()).containsExactly(new CollectResult(0, 0, 0, NOW));
     }
 
     @Test

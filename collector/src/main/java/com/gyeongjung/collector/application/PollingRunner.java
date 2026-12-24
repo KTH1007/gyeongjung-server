@@ -96,7 +96,8 @@ public final class PollingRunner {
         }
         CollectResult result = collect.collectOnce();
         log.info("수집: 받음 {}, 저장 {}, 버린 행 {}", result.fetched(), result.stored(), result.skipped());
-        recordSuccess(now);
+        // DB에 남긴 성공 시각과 같은 값을 써야, 재시작한 worker가 이미 기록한 끊김을 알아본다.
+        recordSuccess(result.fetchedAt());
     }
 
     private void reconcileGaps() {
@@ -117,8 +118,9 @@ public final class PollingRunner {
         }
     }
 
+    // 부르는 사이 잠금을 잃었으면 다른 worker가 이어받았다. 여기서 연 끊김은 닫을 worker가 없어 다시 확인한다.
     private void recordFailure(Instant now, String reason) {
-        if (!collecting()) {
+        if (!collecting() || !holdsLock()) {
             return;
         }
         try {

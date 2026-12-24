@@ -26,6 +26,13 @@ public class JdbcPositionEventStore implements PositionEventStore {
                     + " direction, destination_id, destination_name, express, last_car, received_at,"
                     + " polled_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
+    // 두 수집이 겹쳤을 때 서로 다른 순서로 넣으면 교착으로 한쪽이 실패해서, 늘 유니크 키 순서로 넣는다.
+    private static final Comparator<PositionEvent> INSERT_ORDER =
+            Comparator.comparing(PositionEvent::trainNo)
+                    .thenComparing(PositionEvent::stationId)
+                    .thenComparing(PositionEvent::status)
+                    .thenComparing(PositionEvent::receivedAt);
+
     private final JdbcTemplate jdbc;
 
     @Override
@@ -36,7 +43,7 @@ public class JdbcPositionEventStore implements PositionEventStore {
         Set<Key> existing = existingKeys(events);
         List<PositionEvent> saved = new ArrayList<>();
         int overlapped = 0;
-        for (PositionEvent event : events) {
+        for (PositionEvent event : events.stream().sorted(INSERT_ORDER).toList()) {
             if (existing.contains(Key.of(event))) {
                 continue;
             }
@@ -50,6 +57,7 @@ public class JdbcPositionEventStore implements PositionEventStore {
             // 정상이면 위 조회에서 다 걸러진다. 여기 오면 다른 수집과 겹쳤거나(잠금 #9를 의심) 한 응답에 같은 위치가 두 번 온 것이다.
             log.warn("이미 저장된 위치 {}개를 건너뛰었다 (다른 수집과 겹쳤거나 한 응답에 같은 위치가 두 번 옴)", overlapped);
         }
+        saved.sort(Comparator.comparing(PositionEvent::receivedAt));
         return saved;
     }
 
