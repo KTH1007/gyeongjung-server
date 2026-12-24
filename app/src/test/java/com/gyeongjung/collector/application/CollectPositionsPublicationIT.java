@@ -48,6 +48,7 @@ class CollectPositionsPublicationIT extends MySqlContainerSupport {
         listener.reset();
         jdbcTemplate.update("delete from raw_position_event");
         jdbcTemplate.update("delete from event_publication");
+        jdbcTemplate.update("delete from api_call_ledger");
     }
 
     @Test
@@ -145,6 +146,7 @@ class CollectPositionsPublicationIT extends MySqlContainerSupport {
             return new CollectPositionsUseCase(
                     source,
                     new JdbcPositionEventStore(jdbc),
+                    new JdbcApiCallLedger(jdbc),
                     events,
                     transactions,
                     new CollectorMetrics(

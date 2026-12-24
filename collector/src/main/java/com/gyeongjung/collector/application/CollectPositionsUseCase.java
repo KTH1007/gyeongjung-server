@@ -2,10 +2,13 @@ package com.gyeongjung.collector.application;
 
 import com.gyeongjung.collector.PositionCollected;
 import com.gyeongjung.collector.PositionEvent;
+import com.gyeongjung.collector.application.port.out.ApiCallLedger;
 import com.gyeongjung.collector.application.port.out.PollMetrics;
 import com.gyeongjung.collector.application.port.out.PositionEventStore;
 import com.gyeongjung.collector.application.port.out.PositionSnapshot;
 import com.gyeongjung.collector.application.port.out.PositionSource;
+import com.gyeongjung.shared.AppTimeZone;
+import java.time.Instant;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -16,6 +19,7 @@ public class CollectPositionsUseCase {
 
     private final PositionSource source;
     private final PositionEventStore store;
+    private final ApiCallLedger ledger;
     private final ApplicationEventPublisher events;
     private final TransactionOperations transactions;
     private final PollMetrics metrics;
@@ -42,10 +46,12 @@ public class CollectPositionsUseCase {
 
     // 저장과 발행 기록을 함께 커밋해야 저장된 위치의 이벤트가 빠지지 않는다.
     private List<PositionEvent> saveAndPublish(PositionSnapshot snapshot) {
-        List<PositionEvent> stored = store.saveNewOnly(snapshot.events(), snapshot.fetchedAt());
+        Instant fetchedAt = snapshot.fetchedAt();
+        List<PositionEvent> stored = store.saveNewOnly(snapshot.events(), fetchedAt);
         if (!stored.isEmpty()) {
-            events.publishEvent(new PositionCollected(snapshot.fetchedAt(), stored));
+            events.publishEvent(new PositionCollected(fetchedAt, stored));
         }
+        ledger.recordSuccess(AppTimeZone.inKst(fetchedAt).toLocalDate(), fetchedAt);
         return stored;
     }
 }

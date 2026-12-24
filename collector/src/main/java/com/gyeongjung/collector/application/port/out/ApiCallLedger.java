@@ -9,4 +9,6 @@ public interface ApiCallLedger {
     boolean tryIncrement(LocalDate kstDate, int limit, Instant now);
 
     int callsOn(LocalDate kstDate);
+
+    void recordSuccess(LocalDate kstDate, Instant at);
 }

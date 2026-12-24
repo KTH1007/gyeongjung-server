@@ -45,7 +45,12 @@ class PollingConfig {
             TransactionOperations transactions,
             CollectorMetrics metrics) {
         return new CollectPositionsUseCase(
-                source, new JdbcPositionEventStore(jdbc), events, transactions, metrics);
+                source,
+                new JdbcPositionEventStore(jdbc),
+                new JdbcApiCallLedger(jdbc),
+                events,
+                transactions,
+                metrics);
     }
 
     @Bean

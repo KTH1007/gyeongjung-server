@@ -178,5 +178,10 @@ class CollectorMetricsTest {
             }
             return calls.getOrDefault(kstDate, 0);
         }
+
+        @Override
+        public void recordSuccess(LocalDate kstDate, Instant at) {
+            throw new UnsupportedOperationException("지표는 장부를 읽기만 한다");
+        }
     }
 }

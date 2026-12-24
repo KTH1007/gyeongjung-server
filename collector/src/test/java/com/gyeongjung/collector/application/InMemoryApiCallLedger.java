@@ -9,6 +9,7 @@ import java.util.Map;
 class InMemoryApiCallLedger implements ApiCallLedger {
 
     private final Map<LocalDate, Integer> calls = new HashMap<>();
+    private final Map<LocalDate, Instant> successes = new HashMap<>();
 
     void preset(LocalDate kstDate, int count) {
         calls.put(kstDate, count);
@@ -27,5 +28,14 @@ class InMemoryApiCallLedger implements ApiCallLedger {
     @Override
     public int callsOn(LocalDate kstDate) {
         return calls.getOrDefault(kstDate, 0);
+    }
+
+    @Override
+    public void recordSuccess(LocalDate kstDate, Instant at) {
+        successes.put(kstDate, at);
+    }
+
+    Map<LocalDate, Instant> successes() {
+        return successes;
     }
 }
