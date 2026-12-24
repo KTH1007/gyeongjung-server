@@ -95,13 +95,20 @@ if [ -n "$EXPECTED_PROFILE" ]; then
     fi
 fi
 
+# 비밀번호를 명령 인자로 넘기면 서버의 다른 사용자가 프로세스 목록에서 본다. curl 설정 형식이라 역슬래시와 따옴표를 이스케이프한다.
+grafana_login() {
+    local escaped=${1//\\/\\\\}
+    printf 'user = "admin:%s"\n' "${escaped//\"/\\\"}"
+}
+
 if [ "$EXPECTED_ALERT_RULES" -gt 0 ]; then
     echo "[4] Grafana 알림 규칙"
     # compose는 .env를 읽어도 부모 셸의 환경변수로 내보내지 않아서, 없으면 실행 중인 grafana가 쓰는 값을 가져온다.
     password=${GRAFANA_ADMIN_PASSWORD:-$(docker compose exec -T grafana printenv GF_SECURITY_ADMIN_PASSWORD 2>/dev/null)}
     if [ -z "$password" ]; then
         fail "Grafana 관리자 비밀번호를 얻지 못했다 (GRAFANA_ADMIN_PASSWORD를 설정하거나 grafana 컨테이너를 띄운다)"
-    elif ! response=$(curl -fsS -m 5 -u "admin:${password}" "$GRAFANA_URL/api/v1/provisioning/alert-rules" 2>/dev/null); then
+    elif ! response=$(grafana_login "$password" \
+        | curl -fsS -m 5 -K - "$GRAFANA_URL/api/v1/provisioning/alert-rules" 2>/dev/null); then
         fail "Grafana API 호출에 실패했다 (주소나 비밀번호를 확인한다)"
     else
         count=$(printf '%s' "$response" | python3 -c 'import sys,json; print(len(json.load(sys.stdin)))' 2>/dev/null || echo 0)

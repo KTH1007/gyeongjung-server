@@ -68,7 +68,7 @@ sudo mkdir -p /opt/gyeongjung && sudo chown gyeongjung-deploy: /opt/gyeongjung
 sudo -H -u gyeongjung-deploy git clone https://github.com/KTH1007/gyeongjung-server.git /opt/gyeongjung
 ```
 - `/opt/gyeongjung`은 **배포 사용자 소유**다(#61, 2026-12-15 결정). 배포가 서버 파일을 배포할 커밋으로 직접 맞추기 때문이다(아래 "자동 배포"). 관리자가 git 명령을 쓸 때도 `sudo -H -u gyeongjung-deploy git ...`로 한다(관리 계정으로 하면 git이 소유자가 다른 저장소라며 거부한다).
-- 전에는 이 폴더를 관리 계정 소유로 두고 배포 사용자가 스크립트를 고칠 수 없게 했다. 그러나 배포 사용자는 docker 그룹이라 사실상 root이고, 키로 할 수 있는 일은 이미 강제 명령이 막는다. 그래서 막는 자리를 파일 권한에서 **"main에 머지된 커밋만 서버에 놓는다"**(`ops/sync-repo.sh`)와 **강제 명령 줄을 배포 사용자가 못 고침**(`authorized_keys`는 root 소유)으로 옮겼다. 남는 위험은 "main에 머지할 수 있는 사람이 서버를 바꿀 수 있다"이고, main은 PR과 CI 통과 없이는 바뀌지 않는다(GitHub 규칙 `protect-main`). GitHub 계정이 털리면 서버도 털리므로 GitHub 2단계 인증을 켠다.
+- 전에는 이 폴더를 관리 계정 소유로 두고 배포 사용자가 스크립트를 고칠 수 없게 했다. 그러나 배포 사용자는 docker 그룹이라 사실상 root이고, 키로 할 수 있는 일은 이미 강제 명령이 막는다. 그래서 막는 자리를 파일 권한에서 **"main에 머지된 커밋만 서버에 놓는다"**(`ops/sync-repo.sh`)와 **강제 명령 줄을 배포 사용자가 바로 고치지 못함**(`authorized_keys`는 root 소유. `.ssh` 폴더가 배포 사용자 소유면 파일을 통째로 바꿔 놓을 수는 있다)으로 옮겼다. 남는 위험은 "main에 머지할 수 있는 사람이 서버를 바꿀 수 있다"이고, main은 PR과 CI 통과 없이는 바뀌지 않는다(GitHub 규칙 `protect-main`). GitHub 계정이 털리면 서버도 털리므로 GitHub 2단계 인증을 켠다.
 - 강제 명령 줄을 배포 사용자가 고칠 수 없는지 확인한다. "쓸 수 없음"이 나와야 한다.
   ```
   f=~gyeongjung-deploy/.ssh/authorized_keys
@@ -387,7 +387,12 @@ api가 생기면(계획 2) 복제본 2개를 한 개씩 교체한다. 새 복제
 
 ### Grafana 관리자 비밀번호 (`GRAFANA_ADMIN_PASSWORD`)
 `GF_SECURITY_ADMIN_PASSWORD`는 Grafana가 **처음 만들어질 때만** 쓰인다. `.env`만 바꿔 다시 시작하면 새 비밀번호는 401이고 옛 비밀번호가 그대로 통한다(로컬 확인). `grafana cli admin reset-admin-password`로 바꾸면 새 값만 통한다(로컬 확인, 출력은 비어 있다).
-1. `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec grafana grafana cli admin reset-admin-password '<새 비밀번호>'`. 값이 명령 줄에 들어가므로 쉘 기록에 남는다. 공유 화면에서 하지 않고 끝난 뒤 기록에서 그 줄을 지운다.
+1. 아래를 실행하고 새 비밀번호를 입력한다. 화면에 보이지 않고, 명령 줄이 아니라 표준 입력으로 넘겨서 쉘 기록과 프로세스 목록에 남지 않는다(Grafana 13.0.2 로컬에서 확인).
+   ```
+   read -rs NEW_PW
+   printf '%s' "$NEW_PW" | sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T grafana grafana cli admin reset-admin-password --password-from-stdin
+   unset NEW_PW
+   ```
 2. `.env`의 `GRAFANA_ADMIN_PASSWORD`를 같은 값으로 고친다(새로 만들 때를 위해서이고 실제 비밀번호는 위 1번이 바꾼다). 다시 만들 때는 `up -d grafana`.
 - 확인: SSH 터널로 접속해 새 비밀번호로 로그인되고 옛 비밀번호가 거절된다.
 

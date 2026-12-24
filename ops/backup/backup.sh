@@ -23,8 +23,10 @@ notify() {
         log "디스코드 웹훅이 없어 알림을 보내지 못했다: $1"
         return 0
     fi
-    curl -fsS -m 10 -H 'Content-Type: application/json' \
-        -d "{\"content\":\"[${ENVIRONMENT_NAME}] $1\"}" "$DISCORD_WEBHOOK_URL" >/dev/null 2>&1 \
+    # 웹훅 주소는 비밀이라 명령 인자(프로세스 목록에 보인다)가 아니라 표준 입력으로 넘긴다.
+    printf 'url = "%s"\n' "$DISCORD_WEBHOOK_URL" \
+        | curl -fsS -m 10 -K - -H 'Content-Type: application/json' \
+            -d "{\"content\":\"[${ENVIRONMENT_NAME}] $1\"}" >/dev/null 2>&1 \
         || log "디스코드 알림 전송에 실패했다"
     return 0
 }

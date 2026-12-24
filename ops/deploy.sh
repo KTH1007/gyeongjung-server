@@ -77,12 +77,15 @@ wait_healthy() { # 서비스 이름
 }
 
 # 스모크는 worker와 Prometheus만 본다. nginx가 설정 오류로 못 뜨면 외부 접속이 끊긴 채 배포가 성공으로 끝난다.
-# 실패하면 롤백이 nginx를 이전 설정으로 다시 만들어 이 컨테이너의 로그가 사라지므로 지금 남긴다(배포 로그에 남는다).
+# 실패하면 롤백이 nginx를 이전 설정으로 다시 만들어 이 컨테이너의 로그가 사라지므로 지금 남긴다. 접속 로그에는 방문자 IP가 있고
+# 배포 로그는 공개라서, 전체는 서버에만 두고 배포 로그에는 설정 오류 줄만 보인다.
 wait_nginx() {
     [ "$has_nginx" -eq 1 ] || return 0
     wait_healthy nginx && return 0
-    echo "nginx 로그(마지막 50줄):" >&2
-    compose logs --no-color --tail 50 nginx >&2
+    local detail="$HOME/.gyeongjung/nginx-failed.log"
+    mkdir -p "$HOME/.gyeongjung" && (umask 077 && compose logs --no-color --tail 200 nginx > "$detail" 2>&1)
+    grep -F '[emerg]' "$detail" >&2
+    echo "nginx 로그 전체는 서버의 ~/.gyeongjung/nginx-failed.log에 있다" >&2
     return 1
 }
 
