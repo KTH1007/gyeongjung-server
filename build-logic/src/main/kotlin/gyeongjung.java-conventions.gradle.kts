@@ -63,6 +63,8 @@ spotless {
 }
 
 tasks.withType<JavaCompile> {
+    // 스프링이 @PathVariable, @RequestParam의 이름을 읽는 데 쓴다. Boot 플러그인은 app 모듈에만 켜 준다.
+    options.compilerArgs.add("-parameters")
     options.compilerArgs.addAll(listOf("-Xlint:all,-processing", "-Werror"))
 }
 
