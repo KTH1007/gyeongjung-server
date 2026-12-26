@@ -154,6 +154,24 @@ class JpaCollectionGapStoreIT extends MySqlContainerSupport {
                 .containsExactly(tuple(TEN, TEN.plusSeconds(390), "TRANSPORT"));
     }
 
+    // 잠금이 넘어가는 사이 다른 worker가 같은 끊김을 먼저 열어 둔 경우다.
+    @Test
+    void 같은_시작의_열린_갭이_있으면_지난_끊김이_그_갭을_닫는다() {
+        // given
+        store.open(TEN, "RESTART");
+
+        // when
+        store.recordClosed(TEN, TEN.plusSeconds(390), "TRANSPORT");
+
+        // then
+        assertThat(gaps())
+                .extracting(
+                        CollectionGapEntity::getStartedAt,
+                        CollectionGapEntity::getEndedAt,
+                        CollectionGapEntity::getReason)
+                .containsExactly(tuple(TEN, TEN.plusSeconds(390), "RESTART"));
+    }
+
     @Test
     void 닫힌_갭만_있으면_열린_갭이_없다() {
         // given

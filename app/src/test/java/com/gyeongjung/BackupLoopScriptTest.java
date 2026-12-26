@@ -34,6 +34,10 @@ class BackupLoopScriptTest {
                 # TERM을 무시하는 백업(자식도 같은 설정을 물려받는다). KILL로만 끝낼 수 있다.
                 trap '' TERM
                 sleep 30 & wait ;;
+              leftover)
+                # 전에 강제로 끝난 백업이 남긴 파일
+                touch -t 202001010000 "$BACKUP_DIR/.gyeongjung-test.partial"
+                exit 0 ;;
               fail) exit 1 ;;
               *) exit 0 ;;
             esac
@@ -101,6 +105,20 @@ class BackupLoopScriptTest {
         // then
         assertThat(waiting).as("%s", lines).isTrue();
         assertThat(lines).noneMatch(line -> line.contains("시간 상한"));
+    }
+
+    // 강제로 끝난 직후에는 파일이 새것이라 지우지 못한다. 그 뒤 백업이 계속 성공해도 치워야 디스크에 남지 않는다.
+    @Test
+    void 성공한_백업_뒤에도_오래된_임시_파일을_치운다() throws Exception {
+        // given
+        start(Map.of("FAKE_MODE", "leftover", "BACKUP_TIMEOUT_SECONDS", "5"));
+
+        // when
+        boolean waiting = await("다음 백업까지", 20);
+
+        // then
+        assertThat(waiting).as("%s", lines).isTrue();
+        assertThat(temp.resolve("backups/.gyeongjung-test.partial")).doesNotExist();
     }
 
     @Test

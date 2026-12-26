@@ -284,7 +284,7 @@ worker의 디스코드 전송은 재시도하지 않고, 실패하면 worker 로
    docker compose cp backup:/backups/<파일> /tmp/restore.sql.gz
    ./ops/backup/restore-drill.sh /tmp/restore.sql.gz
    ```
-3. **자동 배포를 끄고 쓰기를 멈춘다.** 저장소 변수 `AUTO_DEPLOY`를 `false`로 바꾸고, Actions에서 돌거나 대기 중인 deploy 실행을 취소한다. worker가 멈춰 있으면 자동 배포는 도는 버전을 몰라 문서만 바뀐 머지도 전부 배포하고, 복원하는 중에 worker가 떠서 수집을 시작한다. 그다음 `docker compose stop worker` (api가 생기면 api도)
+3. **자동 배포를 끄고 쓰기를 멈춘다.** 저장소 변수 `AUTO_DEPLOY`를 `false`로 바꾸고, Actions에서 돌거나 대기 중인 deploy 실행을 취소한다. 취소해도 서버에서 이미 시작한 배포는 끝까지 가므로 `sudo -H -u gyeongjung-deploy sh -c 'flock -n ~/.gyeongjung/deploy.lock true && echo "배포 없음" || echo "배포 중"'`이 `배포 없음`을 보일 때까지 기다린다. worker가 멈춰 있으면 자동 배포는 도는 버전을 몰라 문서만 바뀐 머지도 전부 배포하고, 복원하는 중에 worker가 떠서 수집을 시작한다. 그다음 `docker compose stop worker` (api가 생기면 api도)
 4. **지금 상태를 한 번 더 백업해 둔다.** 되돌릴 수 없는 작업이므로 복원 전에 보존한다.
    `docker compose exec backup /ops/backup/backup.sh`
 5. **DB를 비우고 복원한다.**

@@ -44,7 +44,10 @@ public class JpaCollectionGapStore implements CollectionGapStore {
     public void recordClosed(Instant startedAt, Instant endedAt, String reason) {
         CollectionGapEntity gap = new CollectionGapEntity(startedAt, reason);
         gap.close(endedAt);
-        transactions.executeWithoutResult(status -> persistOnce(gap));
+        transactions.executeWithoutResult(status -> {
+            closeStartedAt(startedAt, endedAt);
+            persistOnce(gap);
+        });
     }
 
     // 시작 시각은 앱 시계(밀리초)나 DB에서 읽은 값이라 DATETIME(3)과 그대로 같다.
