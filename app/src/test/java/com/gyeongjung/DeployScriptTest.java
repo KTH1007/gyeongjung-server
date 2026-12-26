@@ -65,8 +65,8 @@ class DeployScriptTest {
                     exit 0
                     ;;
                   logs)
-                    echo "[emerg] $(state running_app) 설정 오류"
-                    echo "ip=203.0.113.9 GET /"
+                    echo "2026/12/24 00:00:00 [emerg] 1#1: $(state running_app) 설정 오류"
+                    echo 'ip=203.0.113.9 rid=1 "GET /?q=[emerg] HTTP/1.1" 200'
                     exit 0
                     ;;
                   exec)
@@ -856,7 +856,7 @@ class DeployScriptTest {
         assertThat(result.exitCode()).isEqualTo(20);
         assertThat(result.output()).contains("nginx가 시간 안에 healthy가 되지 않았다");
         // 롤백이 nginx를 이전 설정으로 다시 만들면 실패한 컨테이너의 로그는 사라진다
-        assertThat(result.output()).contains("[emerg] " + app(NEW));
+        assertThat(result.output()).contains("[emerg] 1#1: " + app(NEW));
         // 배포 로그는 공개라서 방문자 IP가 든 접속 로그는 서버에만 남긴다
         assertThat(result.output()).doesNotContain("203.0.113.9");
         assertThat(temp.resolve("home/.gyeongjung/nginx-failed.log"))
@@ -1004,6 +1004,7 @@ class DeployScriptTest {
         env.put("ROLLING_COMMAND", temp.resolve("rolling.sh").toString());
         env.put("SYNC_COMMAND", temp.resolve("sync.sh").toString());
         env.remove("PREVIOUS_COMMIT");
+        env.remove("DEPLOY_BACKUP_TIMEOUT_SECONDS");
         env.putAll(scenario);
     }
 

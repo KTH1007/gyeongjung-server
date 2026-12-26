@@ -12,6 +12,7 @@ public interface CollectionGapStore {
     void close(Instant startedAt, Instant endedAt);
 
     // 이미 끝난 끊김을 열기와 닫기로 나누지 않고 한 번에 남긴다. 다시 와도 늘지 않는다.
+    // 잠금이 넘어가는 사이 다른 worker가 같은 끊김을 열어 뒀으면 그 갭을 닫는다.
     void recordClosed(Instant startedAt, Instant endedAt, String reason);
 
     // 끊긴 채 꺼져 남은 열린 갭 중 가장 최근 것의 시작 시각

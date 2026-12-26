@@ -84,8 +84,9 @@ wait_nginx() {
     [ "$has_nginx" -eq 1 ] || return 0
     wait_healthy nginx && return 0
     local detail="$HOME/.gyeongjung/nginx-failed.log"
-    mkdir -p "$HOME/.gyeongjung" && (umask 077 && compose logs --no-color --tail 200 nginx > "$detail" 2>&1)
-    grep -F '[emerg]' "$detail" >&2
+    mkdir -p "$HOME/.gyeongjung" && (umask 077 && compose logs --no-color --no-log-prefix --tail 200 nginx > "$detail" 2>&1)
+    # 접속 로그의 요청 주소에도 [emerg]를 적을 수 있어서 줄 앞의 오류 로그 형식으로 고른다.
+    grep -E '^(nginx: |[0-9/]+ [0-9:]+ )\[emerg\]' "$detail" >&2
     echo "nginx 로그 전체는 서버의 ~/.gyeongjung/nginx-failed.log에 있다" >&2
     return 1
 }
