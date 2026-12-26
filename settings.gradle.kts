@@ -10,4 +10,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "gyeongjung-server"
 
-include("shared", "ops", "station", "collector", "app")
+include("shared", "ops", "station", "collector", "status", "app")

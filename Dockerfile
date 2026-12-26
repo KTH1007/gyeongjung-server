@@ -10,6 +10,7 @@ COPY app app
 COPY shared shared
 COPY station station
 COPY collector collector
+COPY status status
 COPY ops ops
 RUN --mount=type=cache,target=/root/.gradle \
     ./gradlew --no-daemon :app:bootJar \
