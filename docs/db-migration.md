@@ -35,5 +35,5 @@
 
 ## Flyway 실행 주체
 - 앱이 시작할 때 자동으로 실행한다. 별도의 마이그레이션 단계는 없다.
-- 지금은 worker만 DB를 쓴다. 계획 2에서 api가 생기면 worker와 api가 각자 시작할 때 Flyway를 실행한다. 동시에 시작해도 Flyway가 DB 잠금으로 줄을 세워 한 번씩만 적용한다(`FlywayMigrationIT`가 셋을 함께 띄워 확인한다). 그래도 마이그레이션이 실패했을 때 옛 api를 남겨 두려고, 마이그레이션이 든 배포는 한 인스턴스를 먼저 올려 마이그레이션이 끝난 뒤에 나머지를 올린다. 구체적인 순서는 api를 배포하는 이슈에서 정한다.
+- worker와 api가 각자 시작할 때 Flyway를 실행한다. 동시에 시작해도 Flyway가 DB 잠금으로 줄을 세워 한 번씩만 적용한다(`FlywayMigrationIT`가 셋을 함께 띄워 확인한다). 그래도 마이그레이션이 실패했을 때 옛 api를 남겨 두려고, `ops/deploy.sh`는 worker를 먼저 올려 마이그레이션이 끝난 것(healthy)을 확인한 뒤에 api를 교체한다.
 - 앱의 Flyway 버전은 Spring Boot가 정한다. 복구 리허설이 쓰는 CLI(`docker-compose.yml`의 `flyway` 서비스)는 같은 버전으로 맞추고, 어긋나면 `FlywayCliVersionTest`가 CI에서 실패한다.
