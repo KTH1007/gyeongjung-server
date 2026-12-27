@@ -35,6 +35,7 @@ class SmokeCollectorCheckTest {
               *"GET /actuator/health "*) echo '{"status":"UP"}' ;;
               *"GET /actuator/prometheus "*) cat "$FAKE_DIR/metrics.txt" ;;
               *" logs "*) cat "$FAKE_DIR/worker.log" ;;
+              *" exec -T nginx wget "*) ;;
               *) exit 1 ;;
             esac
             """;
@@ -42,7 +43,9 @@ class SmokeCollectorCheckTest {
     private static final String FAKE_CURL =
             """
             #!/bin/bash
-            echo '{"data":{"result":[{"value":[0,"1"]}]}}'
+            up=1
+            case "$*" in *'job="api"'*) up=2 ;; esac
+            echo '{"data":{"result":[{"value":[0,"'"$up"'"]}]}}'
             """;
 
     // -u가 빠지면 실행하는 컴퓨터의 시간대에 따라 결과가 달라져서 실패로 답한다.

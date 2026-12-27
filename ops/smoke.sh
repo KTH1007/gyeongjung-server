@@ -76,13 +76,17 @@ else
 fi
 
 echo "[2] Prometheus 타깃"
-for job in worker node prometheus; do
-    value=$(curl -fsS -m 5 "$PROMETHEUS_URL/api/v1/query" --data-urlencode "query=up{job=\"$job\"}" 2>/dev/null \
-        | python3 -c 'import sys,json; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["value"][1] if r else "none")' 2>/dev/null)
-    if [ "$value" = "1" ]; then
-        pass "$job up"
+# 작업 이름과 떠 있어야 하는 수. api의 수는 compose의 복제본 수다.
+for target in worker:1 api:2 node:1 prometheus:1; do
+    job=${target%:*}
+    expected=${target#*:}
+    # 떠 있는 것이 없으면 결과가 비어서 0으로 읽는다.
+    count=$(curl -fsS -m 5 "$PROMETHEUS_URL/api/v1/query" --data-urlencode "query=count(up{job=\"$job\"} == 1)" 2>/dev/null \
+        | python3 -c 'import sys,json; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["value"][1] if r else 0)' 2>/dev/null)
+    if [ "$count" = "$expected" ]; then
+        pass "$job up (${count}개)"
     else
-        fail "$job 타깃이 up이 아니다 (${value:-조회 실패})"
+        fail "$job 타깃이 up이 아니다 (${count:-조회 실패}/${expected})"
     fi
 done
 
@@ -122,6 +126,16 @@ fi
 
 echo "[5] 수집"
 check_collector
+
+# 방문자의 요청처럼 nginx를 거쳐 api와 DB까지 확인한다. 열차가 없는 시간에도 빈 목록으로 200이 온다.
+echo "[6] 공개 API"
+for path in "/api/v1/stations" "/api/v1/stations/K312/trains?direction=YONGMUN"; do
+    if docker compose --profile proxy exec -T nginx wget -q -T 5 -O /dev/null "http://127.0.0.1$path" 2>/dev/null; then
+        pass "$path"
+    else
+        fail "$path 요청이 실패했다"
+    fi
+done
 
 if [ "$failures" -eq 0 ]; then
     echo "스모크 통과 (경고 ${warnings})"
