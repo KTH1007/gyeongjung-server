@@ -340,7 +340,7 @@ class ComposeProdOverlayTest {
         // when
         long total =
                 services.values().stream()
-                        .mapToLong(service -> bytes(service.get("mem_limit")))
+                        .mapToLong(service -> bytes(service.get("mem_limit")) * replicas(service))
                         .sum();
 
         // then
@@ -397,6 +397,41 @@ class ComposeProdOverlayTest {
 
         // then
         assertThat(passed).contains("DISCORD_WEBHOOK_URL");
+    }
+
+    @Test
+    void api는_복제본이_2개이고_호스트_포트를_열지_않는다() throws IOException, InterruptedException {
+        // given
+        Map<String, Object> api = services(effectiveProdConfig("")).get("api");
+
+        // when & then
+        assertThat(api).as("서버에서 뜨는 api 서비스").isNotNull().doesNotContainKey("profiles");
+        assertThat(api.get("deploy")).isEqualTo(Map.of("replicas", 2));
+        assertThat(ports(api)).as("밖에서는 nginx를 거쳐서만 들어온다").isEmpty();
+    }
+
+    @Test
+    void api는_서울_키와_디스코드_웹훅을_받지_않는다() throws IOException, InterruptedException {
+        // given
+        Map<String, Object> api = services(effectiveProdConfig("")).get("api");
+
+        // when
+        Set<String> passed = environmentKeys(api);
+
+        // then
+        assertThat(passed)
+                .contains("APP_ROLE", "DB_URL")
+                .doesNotContain("SEOUL_KEY", "DISCORD_WEBHOOK_URL");
+    }
+
+    // 롤링 교체(ops/rolling.sh)는 compose에 적힌 헬스체크만 읽고, 이미지의 HEALTHCHECK는 보지 못한다.
+    @Test
+    void api의_헬스체크는_compose에_적혀_있다() throws IOException, InterruptedException {
+        // given
+        Map<String, Object> api = services(effectiveProdConfig("")).get("api");
+
+        // when & then
+        assertThat(api).containsKey("healthcheck");
     }
 
     // 대시보드를 열면 Grafana가 384MiB 한도를 넘어 강제 종료됐다(2026-11-30, 최고 380MiB, 익명 메모리만 325MiB).
@@ -607,6 +642,16 @@ class ComposeProdOverlayTest {
 
     private static long bytes(Object memLimit) {
         return memLimit == null ? 0 : Long.parseLong(String.valueOf(memLimit));
+    }
+
+    // 한도는 복제본마다 따로 적용된다.
+    @SuppressWarnings("unchecked")
+    private static int replicas(Map<String, Object> service) {
+        Map<String, Object> deploy = (Map<String, Object>) service.get("deploy");
+        if (deploy == null) {
+            return 1;
+        }
+        return (int) deploy.getOrDefault("replicas", 1);
     }
 
     private static int cpuShares(Map<String, Object> service) {

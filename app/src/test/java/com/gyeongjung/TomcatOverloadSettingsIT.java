@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 
-// api가 생기면 적용될 Tomcat 과부하 한도다. worker는 웹 포트를 닫아서 지금은 효과가 없고, 값은 계획 2에서 측정해 확정한다.
+// api의 Tomcat 과부하 한도다. worker는 웹 포트를 닫아서 효과가 없다.
 // 환경변수(SERVER_TOMCAT_THREADS_MAX 등)로 덮어쓸 수 있다.
 class TomcatOverloadSettingsIT extends AbstractMySqlIT {
 

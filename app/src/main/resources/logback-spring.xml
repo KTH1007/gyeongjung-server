@@ -9,10 +9,21 @@
     <conversionRule conversionWord="wEx" class="com.gyeongjung.shared.logging.MaskingThrowableConverter"/>
 
     <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
-    <include resource="org/springframework/boot/logging/logback/file-appender.xml"/>
 
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
-        <appender-ref ref="FILE"/>
     </root>
+
+    <!-- 파일 이름을 비우면(api) 표준 출력에만 쓴다. 이 조건이 없으면 이름 없는 파일을 열려다 앱이 시작하지 못한다 -->
+    <condition class="ch.qos.logback.core.boolex.IsPropertyDefinedCondition">
+        <key>LOG_FILE</key>
+    </condition>
+    <if>
+        <then>
+            <include resource="org/springframework/boot/logging/logback/file-appender.xml"/>
+            <root>
+                <appender-ref ref="FILE"/>
+            </root>
+        </then>
+    </if>
 </configuration>
