@@ -23,14 +23,15 @@ class RollingScriptTest {
     private static final String OLD = "oldhash";
     private static final String NEW = "newhash";
     private static final String UP_SURGE =
-            "docker compose -p gyeongjung up -d --no-build --no-deps --no-recreate --scale api=3 api";
+            "docker compose -p gyeongjung up -d --no-build --no-recreate --scale api=3 api";
     private static final String UP_FILL =
-            "docker compose -p gyeongjung up -d --no-build --no-deps --no-recreate --scale api=2 api";
+            "docker compose -p gyeongjung up -d --no-build --no-recreate --scale api=2 api";
     private static final Pattern DANGEROUS =
             Pattern.compile(
                     "\\b(down|kill|prune)\\b|--force-recreate|--volumes|docker rm -f|compose\\b.*\\brm\\b");
 
     // 컨테이너는 FAKE_STATE/containers/<id> 파일이고 "hash=..."와 "health=..."를 담는다.
+    // 서버의 Compose 2.24.0처럼 --no-deps로 만든 컨테이너는 config --hash와 다른 해시를 갖는다(depends_on이 해시에 들어간다).
     // health가 "starting:N"이면 N번 확인할 때까지 starting이고 그 뒤 healthy다. 호출은 calls.log에 남긴다.
     private static final String FAKE_DOCKER =
             """
@@ -59,11 +60,13 @@ class RollingScriptTest {
                     ;;
                   up)
                     target=${FAKE_REPLICAS:-2}
+                    hash=${FAKE_NEW_HASH:-${FAKE_WANT_HASH:-newhash}}
+                    case "$*" in *--no-deps*) hash="$hash-without-depends-on" ;; esac
                     for a in "$@"; do case "$a" in api=*) target=${a#api=} ;; esac; done
                     while [ "$(ls "$C" | wc -l)" -lt "$target" ]; do
                       seq=$(( $(cat "$FAKE_STATE/seq" 2> /dev/null || echo 0) + 1 ))
                       echo "$seq" > "$FAKE_STATE/seq"
-                      printf 'hash=%s\\nhealth=%s\\n' "${FAKE_NEW_HASH:-${FAKE_WANT_HASH:-newhash}}" "${FAKE_NEW_HEALTH:-healthy}" > "$C/new$seq"
+                      printf 'hash=%s\\nhealth=%s\\n' "$hash" "${FAKE_NEW_HEALTH:-healthy}" > "$C/new$seq"
                     done
                     ;;
                 esac
