@@ -24,6 +24,8 @@ class RollingScriptTest {
     private static final String NEW = "newhash";
     private static final String UP_SURGE =
             "docker compose -p gyeongjung up -d --no-build --no-deps --no-recreate --scale api=3 api";
+    private static final String UP_FILL =
+            "docker compose -p gyeongjung up -d --no-build --no-deps --no-recreate --scale api=2 api";
     private static final Pattern DANGEROUS =
             Pattern.compile(
                     "\\b(down|kill|prune)\\b|--force-recreate|--volumes|docker rm -f|compose\\b.*\\brm\\b");
@@ -238,10 +240,26 @@ class RollingScriptTest {
 
         // then
         assertThat(result.exitCode()).as(result.output()).isZero();
-        assertThat(result.calls("docker compose -p gyeongjung up")).isEmpty();
         assertThat(result.calls("docker stop")).isEmpty();
         assertThat(result.calls("docker rm")).isEmpty();
         assertThat(result.containers()).containsOnlyKeys("new1", "new2");
+    }
+
+    @Test
+    void 이미_최신이어도_복제본이_모자라면_채우고_healthy를_기다린다(@TempDir Path temp)
+            throws IOException, InterruptedException {
+        // given: 하나가 지워져서 하나만 남았다
+        container(temp, "left", NEW, "healthy");
+
+        // when
+        Result result = rolling(temp, Map.of("FAKE_NEW_HEALTH", "starting:1"), "api");
+
+        // then
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(result.calls("docker compose -p gyeongjung up")).containsExactly(UP_FILL);
+        assertThat(result.calls("docker stop")).isEmpty();
+        assertThat(result.calls("sleep")).hasSize(1);
+        assertThat(result.containers()).containsOnly(entry("left", NEW), entry("new1", NEW));
     }
 
     @Test
@@ -257,8 +275,7 @@ class RollingScriptTest {
 
         // then
         assertThat(first.exitCode()).as(first.output()).isZero();
-        assertThat(first.calls("docker compose -p gyeongjung up"))
-                .containsExactly("docker compose -p gyeongjung up -d --no-build --no-deps api");
+        assertThat(first.calls("docker compose -p gyeongjung up")).containsExactly(UP_FILL);
         assertThat(first.containers()).containsOnlyKeys("new1", "new2");
         assertThat(broken.exitCode()).isEqualTo(10);
     }

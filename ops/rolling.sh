@@ -94,15 +94,12 @@ fail_unhealthy() {
 }
 
 classify
-if [ -z "$stale$fresh" ]; then
-    echo "$service 복제본이 없어서 새로 올린다"
-    compose up -d --no-build --no-deps "$service" || exit 10
-    wait_fresh_healthy || fail_unhealthy
-    echo "교체 완료: $service"
-    exit 0
-fi
+# 옛 복제본이 없으면 교체할 것은 없고 모자란 수만 채운다. 하나가 지워지거나 멈춰 있어도 설정이 같으면 "최신"으로 보이기 때문이다.
+# 이미 다 떠 있으면 compose가 아무것도 바꾸지 않는다.
 if [ -z "$stale" ]; then
-    echo "이미 최신이다: $service"
+    compose up -d --no-build --no-deps --no-recreate --scale "$service=$replicas" "$service" || exit 10
+    wait_fresh_healthy || fail_unhealthy
+    echo "옛 복제본이 없다. ${replicas}개가 모두 떠 있다: $service"
     exit 0
 fi
 
