@@ -6,8 +6,8 @@ groups:
     folder: 운영
     interval: 1m
     rules:
-      # worker 지표 규칙(힙, 재시작, DB 풀)은 noDataState를 OK로 둔다. worker가 죽으면 타깃 다운이 알리므로
-      # 같은 원인의 DatasourceNoData 알림을 따로 받지 않는다.
+      # 앱 지표 규칙(힙, 재시작, DB 풀)은 noDataState를 OK로 둔다. worker가 죽으면 타깃 다운이, api가 죽으면 api 부족이
+      # 알리므로 같은 원인의 DatasourceNoData 알림을 따로 받지 않는다.
       - uid: jvm-heap-high
         title: JVM 힙 사용률 85% 초과
         condition: C
@@ -17,7 +17,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'worker JVM 힙 사용률이 {{ printf "%.0f" $values.B.Value }}%입니다'
+          summary: '{{ $labels.job }}({{ $labels.instance }}) JVM 힙 사용률이 {{ printf "%.0f" $values.B.Value }}%입니다'
         data:
           - refId: A
             relativeTimeRange:
@@ -26,7 +26,7 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              expr: '100 * sum(jvm_memory_used_bytes{job="worker",area="heap"}) / sum(jvm_memory_max_bytes{job="worker",area="heap"} > 0)'
+              expr: '100 * sum by (job, instance) (jvm_memory_used_bytes{job=~"worker|api",area="heap"}) / sum by (job, instance) (jvm_memory_max_bytes{job=~"worker|api",area="heap"} > 0)'
               instant: true
           - refId: B
             datasourceUid: __expr__
@@ -45,8 +45,9 @@ groups:
                 - evaluator:
                     type: gt
                     params: [85]
+      # 배포로 새로 뜬 api가 옛 api의 주소를 물려받으면 1번 재시작한 것으로 보인다. 그래서 api는 10분에 2번부터 알린다.
       - uid: process-restarted
-        title: worker 프로세스 재시작
+        title: 앱 프로세스 재시작
         condition: C
         for: 0s
         noDataState: OK
@@ -54,7 +55,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'worker 프로세스가 최근 10분 안에 재시작했습니다'
+          summary: '{{ $labels.job }} 프로세스가 최근 10분 안에 재시작했습니다'
         data:
           - refId: A
             relativeTimeRange:
@@ -63,7 +64,7 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              expr: 'changes(process_start_time_seconds{job="worker"}[10m])'
+              expr: 'changes(process_start_time_seconds{job="worker"}[10m]) or changes(process_start_time_seconds{job="api"}[10m]) > 1'
               instant: true
           - refId: B
             datasourceUid: __expr__
@@ -82,6 +83,7 @@ groups:
                 - evaluator:
                     type: gt
                     params: [0]
+      # api는 여기서 빼고 아래 api 부족 규칙이 맡는다. 하나만 죽은 api는 수집 대상에서 빠져 up이 0이 되지 않는다.
       - uid: target-down
         title: 타깃 다운 (up == 0)
         condition: C
@@ -100,7 +102,7 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              expr: 'up'
+              expr: 'up{job!="api"}'
               instant: true
           - refId: B
             datasourceUid: __expr__
@@ -128,7 +130,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'DB 커넥션 풀 사용률이 {{ printf "%.0f" $values.B.Value }}%입니다'
+          summary: '{{ $labels.job }}({{ $labels.instance }}) DB 커넥션 풀 사용률이 {{ printf "%.0f" $values.B.Value }}%입니다'
         data:
           - refId: A
             relativeTimeRange:
@@ -137,7 +139,7 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              expr: '100 * hikaricp_connections_active{job="worker"} / hikaricp_connections_max{job="worker"}'
+              expr: '100 * hikaricp_connections_active{job=~"worker|api"} / hikaricp_connections_max{job=~"worker|api"}'
               instant: true
           - refId: B
             datasourceUid: __expr__
@@ -368,7 +370,7 @@ groups:
                     type: lt
                     params: [10]
 
-  # MySQL과 nginx가 멈추면 알린다(#84). 배포 때 컨테이너가 다시 만들어지는 동안의 짧은 실패로 울리지 않게 2분을 기다린다.
+  # MySQL과 nginx가 멈추거나 api가 모자라면 알린다(#84, #116). 배포 때 컨테이너가 다시 만들어지는 동안의 짧은 실패로 울리지 않게 2분을 기다린다.
   # blackbox가 멈추면 값이 없어지는데, 그때는 타깃 다운이 알리므로 noDataState를 OK로 둔다.
   - orgId: 1
     name: service
@@ -450,3 +452,42 @@ groups:
                 - evaluator:
                     type: lt
                     params: [1]
+
+      # 기준 2는 compose의 api 복제본 수다. 모두 죽으면 셀 것이 없어 값이 사라지므로 0으로 채운다.
+      - uid: api-replicas-low
+        title: api 부족
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: '살아 있는 api가 {{ printf "%.0f" $values.B.Value }}개입니다(정상 2개). 0개면 외부 요청이 모두 실패합니다'
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: 'count(up{job="api"} == 1) or on() vector(0)'
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [2]
