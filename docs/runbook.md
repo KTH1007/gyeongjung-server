@@ -11,12 +11,12 @@
 ## 대시보드와 알림 폴더 읽는 법
 | 이름 | 정체 | 보여주는 것 |
 |---|---|---|
-| 알림 폴더 `운영` | 알림 규칙을 모은 폴더(Alerting → Alert rules). 대시보드 폴더가 아니라서 Dashboards에서는 비어 있는 것이 정상 | 규칙 11개의 상태(정상이면 Normal) |
+| 알림 폴더 `운영` | 알림 규칙을 모은 폴더(Alerting → Alert rules). 대시보드 폴더가 아니라서 Dashboards에서는 비어 있는 것이 정상 | 규칙 12개의 상태(정상이면 Normal) |
 | 대시보드 `수집기` | 폴더 없이(General) 있다. 30초마다 갱신, 기본 최근 6시간 | 아래 "수집기 대시보드" |
 | 대시보드 `JVM과 호스트 개요` | 폴더 없이(General) 있다. 30초마다 갱신, 기본 최근 3시간 | 아래 |
-- **JVM(worker 앱 지표)**: 가동 시간, 힙 사용률, DB 연결(사용 중), 힙 메모리, 비힙 메모리, GC 일시정지, 스레드, 프로세스 CPU, DB 커넥션 풀.
+- **JVM(앱 지표)**: 위쪽 "프로세스" 목록에서 고른 worker나 api 하나의 값이다. 처음에는 worker가 보이고, 알림에 적힌 주소(`172.x.x.x:8081`)를 고르면 그 api가 보인다. api는 배포할 때마다 주소가 바뀐다. 가동 시간, 힙 사용률, DB 연결(사용 중), 힙 메모리, 비힙 메모리, GC 일시정지, 스레드, 프로세스 CPU, DB 커넥션 풀.
 - **호스트(서버 전체, 같은 서버의 다른 서비스 포함)**: 호스트 디스크 여유(%), 호스트 메모리. 메모리의 "가용"은 사용 가능한 양이고 `free -h`의 `available`과 같은 값이다(사용 중이 아니다).
-- **타깃 상태**: Prometheus가 worker, node, prometheus와 blackbox(이름이 `-probe`나 `tls-expiry`로 끝나는 것)를 수집하는지(1이 정상). `mysql-probe`가 1인 것은 blackbox가 응답한다는 뜻이고 MySQL이 살아 있다는 뜻이 아니다.
+- **타깃 상태**: Prometheus가 worker, api(2개), node, prometheus와 blackbox(이름이 `-probe`나 `tls-expiry`로 끝나는 것)를 수집하는지(1이 정상). `mysql-probe`가 1인 것은 blackbox가 응답한다는 뜻이고 MySQL이 살아 있다는 뜻이 아니다.
 - **대시보드에 없는 것**: 컨테이너별 메모리와 재시작, nginx와 MySQL 지표, 백업 경과 시간 패널. 컨테이너가 메모리 한도에 닿았는지는 서버에서 `docker stats --no-stream`, 재시작 횟수는 `docker inspect -f '{{.RestartCount}}' <컨테이너>`, 지난 강제 종료(OOM)는 관리자 계정에서 `sudo dmesg -T | grep 'Memory cgroup out of memory'`로 본다(커널 시각이 몇 분 어긋날 수 있으니 재시작 시각과 맞춰 본다). `docker events`는 최근 256개만 기억하고 헬스체크 이벤트가 몇 분 만에 밀어내서 지난 OOM을 찾는 데는 쓸 수 없다.
 
 ### 수집기 대시보드 (#12)
@@ -73,17 +73,17 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
 ## 알림별 대응
 
 ### JVM 힙 사용률 85% 초과 (`jvm-heap-high`, 5분 지속)
-- **의미**: worker의 JVM 힙이 한도의 85%를 5분 넘게 쓴다. 메모리 누수나 처리량 폭주일 수 있다.
-- **먼저 볼 것**: 대시보드의 "힙 사용률", "힙 메모리", "GC 일시정지". `docker stats --no-stream`, `docker compose logs --tail 200 worker`
-- **조치**: 급하면 `docker compose restart worker`로 풀 수 있다. 반복되면 로그에서 원인을 찾고 메모리 한도를 조정한다.
+- **의미**: worker나 api 하나의 JVM 힙이 한도의 85%를 5분 넘게 쓴다. 어느 것인지는 요약의 이름과 주소로 안다. 메모리 누수나 처리량 폭주일 수 있다.
+- **먼저 볼 것**: 대시보드의 "프로세스"에서 그 주소를 고르고 "힙 사용률", "힙 메모리", "GC 일시정지". `docker stats --no-stream`, `docker compose logs --tail 200 <worker 또는 api>`
+- **조치**: 급하면 worker는 `docker compose restart worker`로 풀 수 있다. api는 `docker compose restart api`가 2개를 함께 내리므로 `docker restart -t 40 <컨테이너>`로 하나씩 하고, healthy가 된 뒤에 다음 것을 한다. 반복되면 로그에서 원인을 찾고 메모리 한도를 조정한다.
 
-### worker 프로세스 재시작 (`process-restarted`)
-- **의미**: 최근 10분 안에 worker가 다시 시작했다(배포 또는 크래시).
-- **먼저 볼 것**: `docker inspect -f '{{.Name}} OOMKilled={{.State.OOMKilled}} 재시작={{.RestartCount}}' $(docker compose ps -a -q worker)`, `docker compose logs --tail 200 worker`. 직전에 배포했다면 정상이다.
+### 앱 프로세스 재시작 (`process-restarted`)
+- **의미**: 최근 10분 안에 worker가 다시 시작했거나(배포 또는 크래시) api가 같은 주소에서 2번 이상 바뀌었다. 배포로 새로 뜬 api가 옛 주소를 물려받으면 1번 재시작한 것으로 보여서 api는 2번부터 알린다. 그래서 **api가 한 번 죽었다가 바로 살아난 것은 알림이 오지 않는다.**
+- **먼저 볼 것**: `docker inspect -f '{{.Name}} OOMKilled={{.State.OOMKilled}} 재시작={{.RestartCount}}' $(docker compose ps -a -q worker api)`, `docker compose logs --tail 200 <worker 또는 api>`. 직전에 배포했다면 정상이다.
 - **조치**: `OOMKilled=true`면 메모리 한도 문제이고, 예외 로그가 있으면 앱 버그다. 같은 알림이 반복되면 원인을 조사한다.
 
 ### 타깃 다운 (`target-down`, 2분 지속)
-- **의미**: Prometheus가 알림의 `job` 대상에서 지표를 못 가져온다. `job`이 `mysql-probe`, `nginx-probe`, `tls-expiry`, `edge-tls-expiry`이면 MySQL이나 nginx가 아니라 이들을 대신 확인하는 `blackbox`가 멈춘 것이고, 그동안은 MySQL과 nginx가 멈춰도 알림이 오지 않는다.
+- **의미**: Prometheus가 알림의 `job` 대상에서 지표를 못 가져온다. api는 여기에 나오지 않고 아래 "api 부족"이 맡는다. `job`이 `mysql-probe`, `nginx-probe`, `tls-expiry`, `edge-tls-expiry`이면 MySQL이나 nginx가 아니라 이들을 대신 확인하는 `blackbox`가 멈춘 것이고, 그동안은 MySQL과 nginx가 멈춰도 알림이 오지 않는다.
 - **먼저 볼 것**: 대시보드의 "타깃 상태", `docker compose ps`, `docker compose logs --tail 100 <서비스>`
 - **조치**: 죽었으면 `docker compose start <서비스>`로 기존 컨테이너를 같은 이미지 그대로 다시 켠다. worker라면 DB가 살아 있는지도 본다. 컨테이너가 없어졌으면, 이미지가 고정인 서비스(prometheus, blackbox 등)는 `docker compose up -d <서비스>`로 되지만 worker와 backup은 이미지를 지정하지 않고 손으로 `up -d` 하지 않는다. `APP_IMAGE`와 `BACKUP_IMAGE`가 없으면 compose가 서버에서 이미지를 빌드해 컨테이너를 바꾼다(아래 "설정 변경이 장애를 냈을 때"와 같은 이유, 로컬에서 확인). worker가 없어졌으면 deploy 워크플로를 **지금 도는 커밋**을 `tag`에 넣어 실행한다. **backup이 없어졌으면 deploy 워크플로로는 안 된다.** 배포 직전 백업이 backup 컨테이너 안에서 돌아서(`ops/deploy.sh`) 종료 코드 10으로 멈춘다. 아래 "백업이 12시간 넘게 성공하지 않음"의 명령으로 다시 만든다.
 
@@ -93,15 +93,20 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
 - **조치**: 멈춰 있으면 `docker compose -p gyeongjung start mysql`. 만들어진 컨테이너를 그대로 켜므로 설정이 바뀌지 않는다. 시작하지 못하면 로그의 오류(디스크 부족, 데이터 파일 손상 등)를 먼저 고친다. **`mysql-data` 볼륨은 지우지 않는다.** 데이터를 되살려야 하면 아래 "복구 절차"를 따른다.
 
 ### nginx 멈춤 (`nginx-down`, 2분 지속)
-- **의미**: blackbox가 `http://nginx:80/healthz`에서 2분 넘게 정상 응답을 받지 못했다. 외부에서 서비스에 접속할 수 없다. 메시지가 오는 시간은 위 MySQL과 같다. 이 경로는 api와 상관없이 nginx가 직접 답하므로 api 장애로는 울리지 않는다. 10분이 넘으면 인증서 지표도 사라져서 `tls-cert-expiry`가 "인증서 지표가 없습니다"로 함께 울린다(원인이 같으니 nginx만 살리면 된다).
+- **의미**: blackbox가 `http://nginx:80/healthz`에서 2분 넘게 정상 응답을 받지 못했다. 외부에서 서비스에 접속할 수 없다. 메시지가 오는 시간은 위 MySQL과 같다. 이 경로는 api와 상관없이 nginx가 직접 답하므로 api 장애로는 울리지 않는다(그때는 아래 "api 부족"). 10분이 넘으면 인증서 지표도 사라져서 `tls-cert-expiry`가 "인증서 지표가 없습니다"로 함께 울린다(원인이 같으니 nginx만 살리면 된다).
 - **먼저 볼 것**: `docker compose -p gyeongjung ps -a nginx`, `docker compose -p gyeongjung logs --tail 100 nginx`(설정이나 인증서 오류)
 - **조치**: 멈춰 있으면 `docker compose -p gyeongjung start nginx`. 인증서나 설정 오류로 시작하지 못하면 그 오류를 먼저 고친다(아래 "서버 인증서 만료가 14일 이내"와 "설정 변경이 장애를 냈을 때"). 요청을 바로 받는지는 `docker compose -p gyeongjung exec nginx wget -q -O - http://127.0.0.1/healthz`로 본다.
 
+### api 부족 (`api-replicas-low`, 2분 지속)
+- **의미**: Prometheus가 지표를 받는 api가 2개보다 적다. 1개면 서비스는 되지만 여유가 없고, 0개면 외부 요청이 모두 502나 504로 실패한다(nginx 로그에 `api could not be resolved`가 되풀이된다). 배포 중에 잠깐 줄어드는 것(로컬 측정 15초)으로는 울리지 않는다.
+- **먼저 볼 것**: `docker compose ps -a api`(멈췄는지, 재시작을 반복하는지), `docker compose logs --tail 200 api`(종료 이유), "앱 프로세스 재시작"의 `docker inspect` 명령(`OOMKilled`). `mysql-down`이 함께 왔으면 MySQL부터 본다.
+- **조치**: 멈춰 있으면 `docker compose start api`. 멈춘 것만 같은 이미지로 다시 켠다(로컬에서 확인). 컨테이너가 없어졌으면 손으로 `up -d` 하지 않고(이유는 "타깃 다운"과 같다) deploy 워크플로를 **지금 도는 커밋**을 `tag`에 넣어 실행한다. 컨테이너는 2개 다 healthy인데 알림이 이어지면 Prometheus가 api를 못 찾는 것이니 `docker compose logs --tail 100 prometheus`를 본다.
+
 ### DB 커넥션 풀 90% 초과 (`hikari-pool-high`, 2분 지속)
-- **의미**: DB 연결 대부분이 사용 중이다. 느린 쿼리나 연결 누수, 요청 폭주일 수 있다.
-- **먼저 볼 것**: 대시보드의 "DB 커넥션 풀", "DB 연결 (사용 중)". 실행 중인 쿼리는
+- **의미**: 요약에 적힌 worker나 api 하나가 DB 연결 대부분을 쓰고 있다. 느린 쿼리나 연결 누수, 요청 폭주일 수 있다.
+- **먼저 볼 것**: 대시보드의 "프로세스"에서 그 주소를 고르고 "DB 커넥션 풀", "DB 연결 (사용 중)". 실행 중인 쿼리는
   `docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" -e "SHOW FULL PROCESSLIST"'`
-- **조치**: 오래 걸리는 쿼리를 찾아 원인을 고친다. 급하면 `docker compose restart worker`로 연결을 새로 맺는다.
+- **조치**: 오래 걸리는 쿼리를 찾아 원인을 고친다. 급하면 다시 시작해 연결을 새로 맺는다(방법은 "JVM 힙 사용률 85% 초과"와 같다).
 
 ### 디스크 여유 15% 미만 (`disk-low`, 5분 지속)
 - **의미**: 서버 디스크가 거의 찼다. 가득 차면 DB와 백업이 모두 멈춘다.
@@ -268,12 +273,6 @@ worker의 디스코드 전송은 재시도하지 않고, 실패하면 worker 로
 ### 느린 요청(nginx)
 접근 로그의 `rt`는 요청 전체 시간이고 `urt`는 업스트림(앱)이 응답한 시간이다. 업스트림을 두 번 시도하면 `urt`에 값이 쉼표로 여러 개 나온다. 1초 이상 걸린 요청은 서버에서 `docker compose -p gyeongjung logs --no-log-prefix --since 1h nginx | grep -E ' rt=[1-9][0-9]*\.'`로 찾는다(정규식은 실제 로그 형식의 예시 줄로 확인했고 서버에서는 실행해 본 적이 없다). `urt`가 `rt`와 비슷하면 앱이나 DB가 느린 것이므로 위의 슬로우 로그를 보고, `urt`가 작은데 `rt`가 크면 nginx와 방문자 사이가 느린 것이다.
 
-## 알려진 무해한 로그
-
-### nginx 로그의 `api could not be resolved` 반복
-- **의미**: nginx가 아직 없는 `api` 컨테이너 이름을 조회하다 실패하는 것이다. 약 30초마다 한 줄씩 남는다(api는 계획 2에서 생긴다).
-- **조치**: 이 로그 자체는 조치할 것이 없고 크기 한도(10MB×3)가 있다. 다만 `/healthz`는 nginx만 확인할 뿐 api 가용성을 보장하지 않는다. **api를 배포하기 전에는 `/` 같은 api로 가는 요청이 502로 실패한다**(2026-11-30 서버에서 확인). 사용자가 붙기 전의 상태라 정상이다. api를 배포한 뒤에도 이 로그가 계속 나오면 그때 원인을 본다. 진짜 오류를 찾을 때는 이 줄을 빼고 본다: `docker compose logs nginx | grep -v 'could not be resolved'`
-
 ## 복구 절차
 데이터가 지워졌거나 비호환 마이그레이션을 되돌려야 할 때 쓴다. 백업 파일 이름의 시각은 UTC다.
 
@@ -284,7 +283,7 @@ worker의 디스코드 전송은 재시도하지 않고, 실패하면 worker 로
    docker compose cp backup:/backups/<파일> /tmp/restore.sql.gz
    ./ops/backup/restore-drill.sh /tmp/restore.sql.gz
    ```
-3. **자동 배포를 끄고 쓰기를 멈춘다.** 저장소 변수 `AUTO_DEPLOY`를 `false`로 바꾸고, Actions에서 돌거나 대기 중인 deploy 실행을 취소한다. 취소해도 서버에서 이미 시작한 배포는 끝까지 가므로 `sudo -H -u gyeongjung-deploy sh -c 'flock -n ~/.gyeongjung/deploy.lock true && echo "배포 없음" || echo "배포 중"'`이 `배포 없음`을 보일 때까지 기다린다. worker가 멈춰 있으면 자동 배포는 도는 버전을 몰라 문서만 바뀐 머지도 전부 배포하고, 복원하는 중에 worker가 떠서 수집을 시작한다. 그다음 `docker compose stop worker` (api가 생기면 api도)
+3. **자동 배포를 끄고 쓰기를 멈춘다.** 저장소 변수 `AUTO_DEPLOY`를 `false`로 바꾸고, Actions에서 돌거나 대기 중인 deploy 실행을 취소한다. 취소해도 서버에서 이미 시작한 배포는 끝까지 가므로 `sudo -H -u gyeongjung-deploy sh -c 'flock -n ~/.gyeongjung/deploy.lock true && echo "배포 없음" || echo "배포 중"'`이 `배포 없음`을 보일 때까지 기다린다. worker가 멈춰 있으면 자동 배포는 도는 버전을 몰라 문서만 바뀐 머지도 전부 배포하고, 복원하는 중에 worker가 떠서 수집을 시작한다. 그다음 `docker compose stop worker api`
 4. **지금 상태를 한 번 더 백업해 둔다.** 되돌릴 수 없는 작업이므로 복원 전에 보존한다.
    `docker compose exec backup /ops/backup/backup.sh`
 5. **DB를 비우고 복원한다.**
@@ -302,7 +301,7 @@ worker의 디스코드 전송은 재시도하지 않고, 실패하면 worker 로
    VALUES ('2026-11-24 01:10:00', NOW(3), 'restore-from-backup', NOW(3), NOW(3));
    ```
 8. **다시 시작한다.**
-   - 데이터만 복구했다면 현재 이미지 그대로: `docker compose start worker`
+   - 데이터만 복구했다면 현재 이미지 그대로: `docker compose start worker api`
    - 비호환 마이그레이션을 되돌렸다면 **이전 이미지로** 시작한다. 현재 이미지를 시작하면 복원한 DB에 문제의 마이그레이션을 다시 적용한다. 이전 태그는 서버의 `docker image ls --filter label=project=gyeongjung`에 남아 있는 것(현재와 직전)이거나 GitHub의 이전 deploy 실행 기록에서 찾는다. 그 태그로 deploy 워크플로를 `tag` 입력과 함께 실행하거나(`docs/deploy.md`의 "롤백하기"), GitHub를 쓸 수 없으면 서버에서 관리 계정으로 `sudo -H -u gyeongjung-deploy env SSH_ORIGINAL_COMMAND='deploy <이전 태그>' /opt/gyeongjung/ops/ssh-deploy.sh ghcr.io/<소유자>`를 실행한다. 워크플로 배포와 같은 락과 감사 로그를 거치므로 다른 배포가 진행 중이면 종료 코드 11로 거절된다(`deploy.sh`를 직접 부르지 않는다). 서버 설정 파일도 그 태그의 커밋으로 돌아간다(#61). 이 스크립트는 배포 직전 백업을 한 번 더 만들고 이미지를 받아 교체한 뒤 확인한다. 3번에서 worker를 멈춰 둔 상태라 실패해도 되돌릴 이전 버전이 없다(종료 코드 30)는 점에 유의한다.
 
    시작한 뒤 `./ops/smoke.sh`로 상태를 확인한다.

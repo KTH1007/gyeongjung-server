@@ -7,6 +7,15 @@ scrape_configs:
     static_configs:
       - targets: ['worker:8081']
 
+  # api는 2개가 뜬다. 주소를 'api:8081'로 적으면 연결이 이어져 그중 하나만 계속 수집하므로, Docker DNS가 돌려주는 주소마다
+  # 따로 수집한다. 하나만 죽으면 그 주소는 목록에서 빠져 up이 0으로 남지 않는다.
+  - job_name: api
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: ['api']
+        type: A
+        port: 8081
+
   - job_name: node
     static_configs:
       - targets: ['node-exporter:9100']

@@ -94,6 +94,75 @@ class AlertRulesTest {
         assertFiresWhenProbeFailsForTwoMinutes(rule, "nginx-probe");
     }
 
+    // 하나만 죽은 api는 수집 대상에서 빠져 up이 0이 되지 않는다. 그래서 살아 있는 개수를 센다.
+    @Test
+    void api_부족_규칙은_살아_있는_api가_복제본_수보다_적은_상태가_2분_이어지면_발화한다() throws IOException {
+        // given
+        Map<String, Object> rule = ruleByUid("api-replicas-low");
+
+        // when & then
+        assertThat(model(rule, "A"))
+                .containsEntry("expr", "count(up{job=\"api\"} == 1) or on() vector(0)");
+        assertThat(evaluator(rule, "C"))
+                .containsEntry("type", "lt")
+                .containsEntry("params", List.of(apiReplicas()));
+        assertThat(rule).containsEntry("for", "2m");
+    }
+
+    @Test
+    void 타깃_다운_규칙은_api를_보지_않는다() throws IOException {
+        // given
+        Map<String, Object> rule = ruleByUid("target-down");
+
+        // when & then
+        // api는 위 규칙이 맡는다. 둘 다 보면 api가 모두 죽었을 때 알림이 겹친다.
+        assertThat(model(rule, "A")).containsEntry("expr", "up{job!=\"api\"}");
+    }
+
+    @Test
+    void 재시작_규칙은_worker는_1번부터_api는_2번부터_발화한다() throws IOException {
+        // given
+        Map<String, Object> rule = ruleByUid("process-restarted");
+
+        // when & then
+        // 배포로 새로 뜬 api가 옛 api의 주소를 물려받으면 1번 재시작한 것으로 보인다.
+        assertThat(model(rule, "A"))
+                .containsEntry(
+                        "expr",
+                        "changes(process_start_time_seconds{job=\"worker\"}[10m])"
+                                + " or changes(process_start_time_seconds{job=\"api\"}[10m]) > 1");
+        assertThat(evaluator(rule, "C"))
+                .containsEntry("type", "gt")
+                .containsEntry("params", List.of(0));
+    }
+
+    @Test
+    void 힙_규칙은_worker와_api를_프로세스마다_따로_계산한다() throws IOException {
+        // given
+        Map<String, Object> rule = ruleByUid("jvm-heap-high");
+
+        // when & then
+        // 모두 더해서 나누면 하나가 꽉 차도 나머지에 묻혀 85%를 넘지 않는다.
+        assertThat(model(rule, "A"))
+                .containsEntry(
+                        "expr",
+                        "100 * sum by (job, instance) (jvm_memory_used_bytes{job=~\"worker|api\",area=\"heap\"})"
+                                + " / sum by (job, instance) (jvm_memory_max_bytes{job=~\"worker|api\",area=\"heap\"} > 0)");
+    }
+
+    @Test
+    void DB_커넥션_풀_규칙은_worker와_api를_함께_본다() throws IOException {
+        // given
+        Map<String, Object> rule = ruleByUid("hikari-pool-high");
+
+        // when & then
+        assertThat(model(rule, "A"))
+                .containsEntry(
+                        "expr",
+                        "100 * hikaricp_connections_active{job=~\"worker|api\"}"
+                                + " / hikaricp_connections_max{job=~\"worker|api\"}");
+    }
+
     // noDataState가 OK이면 값이 없을 때 알림이 만들어지지 않아 요약을 그릴 일이 없다. 그 외 상태에서
     // 값이 없는데 $values.B.Value를 그대로 쓰면 %!f(<nil>)가 찍힌다 (#34).
     @Test
@@ -133,6 +202,18 @@ class AlertRulesTest {
         assertThat(rule).containsEntry("for", "2m");
         // blackbox가 멈추면 값이 없어진다. 그 경우는 타깃 다운이 알리므로 MySQL이나 nginx가 멈췄다고 잘못 알리지 않는다.
         assertThat(rule).containsEntry("noDataState", "OK");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object apiReplicas() throws IOException {
+        Map<String, Object> compose =
+                new Yaml(new SafeConstructor(new LoaderOptions()))
+                        .load(
+                                Files.readString(
+                                        RepositoryRoot.path().resolve("docker-compose.yml")));
+        Map<String, Object> services = (Map<String, Object>) compose.get("services");
+        Map<String, Object> api = (Map<String, Object>) services.get("api");
+        return ((Map<String, Object>) api.get("deploy")).get("replicas");
     }
 
     private static Map<String, Object> ruleByUid(String uid) throws IOException {

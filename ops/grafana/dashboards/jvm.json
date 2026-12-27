@@ -8,6 +8,26 @@
     "from": "now-3h",
     "to": "now"
   },
+  "templating": {
+    "list": [
+      {
+        "name": "instance",
+        "label": "프로세스",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": "label_values(process_start_time_seconds{job=~\"worker|api\"}, instance)",
+        "refresh": 2,
+        "sort": 2,
+        "current": {
+          "text": "worker:8081",
+          "value": "worker:8081"
+        }
+      }
+    ]
+  },
   "panels": [
     {
       "id": 1,
@@ -26,7 +46,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "process_uptime_seconds{job=\"worker\"}"
+          "expr": "process_uptime_seconds{instance=\"$instance\"}"
         }
       ],
       "fieldConfig": {
@@ -52,7 +72,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * sum(jvm_memory_used_bytes{job=\"worker\",area=\"heap\"}) / sum(jvm_memory_max_bytes{job=\"worker\",area=\"heap\"} > 0)"
+          "expr": "100 * sum(jvm_memory_used_bytes{instance=\"$instance\",area=\"heap\"}) / sum(jvm_memory_max_bytes{instance=\"$instance\",area=\"heap\"} > 0)"
         }
       ],
       "fieldConfig": {
@@ -95,7 +115,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "hikaricp_connections_active{job=\"worker\"}"
+          "expr": "hikaricp_connections_active{instance=\"$instance\"}"
         }
       ],
       "fieldConfig": {
@@ -160,17 +180,17 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(jvm_memory_used_bytes{job=\"worker\",area=\"heap\"})",
+          "expr": "sum(jvm_memory_used_bytes{instance=\"$instance\",area=\"heap\"})",
           "legendFormat": "사용"
         },
         {
           "refId": "B",
-          "expr": "sum(jvm_memory_committed_bytes{job=\"worker\",area=\"heap\"})",
+          "expr": "sum(jvm_memory_committed_bytes{instance=\"$instance\",area=\"heap\"})",
           "legendFormat": "커밋"
         },
         {
           "refId": "C",
-          "expr": "sum(jvm_memory_max_bytes{job=\"worker\",area=\"heap\"} > 0)",
+          "expr": "sum(jvm_memory_max_bytes{instance=\"$instance\",area=\"heap\"} > 0)",
           "legendFormat": "최대"
         }
       ],
@@ -197,12 +217,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(jvm_memory_used_bytes{job=\"worker\",area=\"nonheap\"})",
+          "expr": "sum(jvm_memory_used_bytes{instance=\"$instance\",area=\"nonheap\"})",
           "legendFormat": "사용"
         },
         {
           "refId": "B",
-          "expr": "sum(jvm_memory_committed_bytes{job=\"worker\",area=\"nonheap\"})",
+          "expr": "sum(jvm_memory_committed_bytes{instance=\"$instance\",area=\"nonheap\"})",
           "legendFormat": "커밋"
         }
       ],
@@ -229,7 +249,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(jvm_gc_pause_seconds_sum{job=\"worker\"}[5m])",
+          "expr": "rate(jvm_gc_pause_seconds_sum{instance=\"$instance\"}[5m])",
           "legendFormat": "{{gc}} {{action}}"
         }
       ],
@@ -256,12 +276,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "jvm_threads_live_threads{job=\"worker\"}",
+          "expr": "jvm_threads_live_threads{instance=\"$instance\"}",
           "legendFormat": "전체"
         },
         {
           "refId": "B",
-          "expr": "jvm_threads_daemon_threads{job=\"worker\"}",
+          "expr": "jvm_threads_daemon_threads{instance=\"$instance\"}",
           "legendFormat": "데몬"
         }
       ],
@@ -286,7 +306,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "process_cpu_usage{job=\"worker\"}",
+          "expr": "process_cpu_usage{instance=\"$instance\"}",
           "legendFormat": "CPU"
         }
       ],
@@ -313,22 +333,22 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "hikaricp_connections_active{job=\"worker\"}",
+          "expr": "hikaricp_connections_active{instance=\"$instance\"}",
           "legendFormat": "사용 중"
         },
         {
           "refId": "B",
-          "expr": "hikaricp_connections_idle{job=\"worker\"}",
+          "expr": "hikaricp_connections_idle{instance=\"$instance\"}",
           "legendFormat": "유휴"
         },
         {
           "refId": "C",
-          "expr": "hikaricp_connections_pending{job=\"worker\"}",
+          "expr": "hikaricp_connections_pending{instance=\"$instance\"}",
           "legendFormat": "대기"
         },
         {
           "refId": "D",
-          "expr": "hikaricp_connections_max{job=\"worker\"}",
+          "expr": "hikaricp_connections_max{instance=\"$instance\"}",
           "legendFormat": "최대"
         }
       ],
