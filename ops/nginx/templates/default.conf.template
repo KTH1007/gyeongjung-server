@@ -15,6 +15,24 @@ map $request_method $write_limit_key {
     DELETE  $binary_remote_addr;
 }
 
+# 쓰기가 아닌 요청은 모두 읽기로 센다.
+map $write_limit_key $read_limit_key {
+    default "";
+    ""      $binary_remote_addr;
+}
+
+# 앱이 읽는 쿼리만 남긴다. 나머지를 캐시 키에 넣으면 아무 값이나 붙여 캐시를 피해 갈 수 있다.
+map $arg_direction $trains_query {
+    default direction=$arg_direction;
+    ""      "";
+}
+
+# 배포 뒤 스모크는 이 컨테이너 안에서 부른다. 캐시가 답하면 새 api가 고장 나도 통과하므로 건너뛴다.
+geo $skip_cache {
+    default   0;
+    127.0.0.1 1;
+}
+
 # 429에만 Retry-After를 붙인다. 값이 빈 문자열이면 nginx가 헤더를 넣지 않는다.
 # 속도 한도는 토큰이 초 단위로 다시 차므로 1초 뒤면 다시 시도할 수 있다.
 map $status $retry_after {
@@ -24,6 +42,7 @@ map $status $retry_after {
 
 # 10m이면 IP 약 16만 개를 담아서 사용자가 늘어도 넉넉하다.
 limit_req_zone  $write_limit_key    zone=write_per_ip:10m rate=${LIMIT_WRITE_RATE}r/s;
+limit_req_zone  $read_limit_key     zone=read_per_ip:10m rate=${LIMIT_READ_RATE}r/s;
 limit_conn_zone $binary_remote_addr zone=conn_per_ip:10m;
 # 모든 요청이 같은 키를 써서 서버 전체의 동시 연결을 센다.
 limit_conn_zone $server_name        zone=conn_total:64k;
@@ -56,6 +75,8 @@ server {
     # 어느 응답이든 요청 ID가 한 번만 붙게 nginx가 직접 붙이고 업스트림 값은 숨긴다.
     add_header X-Request-ID $request_id always;
     add_header Retry-After $retry_after always;
+    # 캐시를 쓰는 경로에만 값이 있다. 서버에 들어가지 않고도 밖에서 캐시가 듣는지 본다.
+    add_header X-Cache-Status $upstream_cache_status always;
 
     # nginx 자체 상태 확인. api가 죽어도 200이라 Docker 헬스체크가 nginx만 본다.
     # 한도는 아래 location /에만 걸어서 이 경로는 제한하지 않는다.
@@ -79,6 +100,7 @@ server {
     location / {
         # burst만큼은 바로 통과시키고 넘으면 즉시 429를 준다. 줄 세워 기다리게 하면(nodelay 없이) 그동안 연결이 묶인다.
         limit_req zone=write_per_ip burst=${LIMIT_WRITE_BURST} nodelay;
+        limit_req zone=read_per_ip burst=${LIMIT_READ_BURST} nodelay;
         # 연결 제한은 읽기를 포함한 모든 요청을 센다. 메서드와 상관없이 서버가 동시에 감당할 양을 지키는 장치이고,
         # 읽기가 대부분인 서비스라 읽기를 빼면 서버 전체 한도가 의미 없어진다.
         limit_conn conn_per_ip ${LIMIT_CONN_PER_IP};
@@ -103,6 +125,27 @@ server {
         proxy_next_upstream error timeout http_502 http_503;
         proxy_next_upstream_tries 2;
         proxy_next_upstream_timeout 10s;
+
+        # 저장 시간은 앱이 Cache-Control로 정한다. no-store, private, Set-Cookie 응답과 쓰기 요청은 nginx가 저장하지 않는다.
+        proxy_cache_key $uri$is_args$args;
+        proxy_cache_bypass $skip_cache;
+        # 몰린 요청 중 하나만 api로 보낸다. lock은 저장된 것이 없을 때만 듣고, 만료됐을 때는 updating이 있어야 하나만 간다.
+        proxy_cache_lock on;
+        proxy_cache_use_stale updating;
+
+        # 캐시는 누구에게나 같은 답을 주는 경로에만 켠다. 그래야 앱이 헤더를 잘못 붙여도 남의 응답이 저장되지 않는다.
+        # 바꾼 쿼리($args)가 api로도 가므로 캐시 키와 api가 본 요청이 어긋나지 않는다.
+        location = /api/v1/stations {
+            set $args "";
+            proxy_pass http://api;
+            proxy_cache api_cache;
+        }
+
+        location ~ ^/api/v1/stations/[A-Z0-9]+/trains$ {
+            set $args $trains_query;
+            proxy_pass http://api;
+            proxy_cache api_cache;
+        }
     }
 
     # nginx가 직접 만든 오류만 JSON으로 바꾼다. 앱이 보낸 오류 본문은 그대로 전달된다(proxy_intercept_errors 꺼짐).

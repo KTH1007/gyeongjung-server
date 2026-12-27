@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # nginx 앞단 시험. 가짜 api 2개를 띄워서 라운드로빈, 장애 대응, 오류 응답, 헤더 전달, 실제 IP 복원,
-# 쓰기 요청 속도 제한, 동시 연결 제한, 한도 설정(환경변수), TLS(443), 인증서 교체, /actuator 차단, 클라이언트 인증서 확인(Authenticated Origin Pulls)을 확인한다.
+# 쓰기와 읽기 요청 속도 제한, 동시 연결 제한, 공개 조회 캐시, 한도 설정(환경변수), TLS(443), 인증서 교체, /actuator 차단, 클라이언트 인증서 확인(Authenticated Origin Pulls)을 확인한다.
 # 방문자 IP가 필요한 시험은 Cloudflare 대역 안의 주소를 가진 컨테이너(edge-client)가 보낸다. nginx의 신뢰 설정은 운영 그대로다.
 # 하나라도 실패하면 종료 코드 1로 끝난다. KEEP=1이면 끝난 뒤에도 컨테이너를 남긴다.
 set -uo pipefail
@@ -26,9 +26,9 @@ bash ops/nginx/test/make-test-cert.sh "$CERT_DIR" "$SNAME" || { echo "시험용 
 AOP_DIR=$CERT_DIR/aop
 OTHER_DIR=$CERT_DIR/aop-other
 bash ops/nginx/test/make-test-aop.sh "$CERT_DIR" || { echo "시험용 클라이언트 인증서를 만들지 못했다"; exit 1; }
-# 한도는 운영 기본값(쓰기 초당 5건·burst 20, IP당 동시 30개, 전체 400개)보다 작게 줘서 시험이 짧게 끝나게 하고,
+# 한도는 운영 기본값(쓰기 초당 5건·burst 20, 읽기 초당 20건·burst 40, IP당 동시 30개, 전체 400개)보다 작게 줘서 시험이 짧게 끝나게 하고,
 # 환경변수로 값이 바뀌는 것까지 함께 확인한다.
-export LIMIT_WRITE_RATE=2 LIMIT_WRITE_BURST=5 LIMIT_CONN_PER_IP=3 LIMIT_CONN_TOTAL=5
+export LIMIT_WRITE_RATE=2 LIMIT_WRITE_BURST=5 LIMIT_READ_RATE=10 LIMIT_READ_BURST=40 LIMIT_CONN_PER_IP=3 LIMIT_CONN_TOTAL=5
 # [12]~[17]은 클라이언트 인증서 없이 접속하므로 인증서가 없어도 받는 optional로 시작한다. 모드별 동작은 [18]이 바꿔 가며 확인한다.
 export AOP_VERIFY=optional
 HOLD_PIDS=""
@@ -230,7 +230,7 @@ fi
 rm -f "$hdr" "$out"
 if [ -z "$(curl -sI -m 3 "$URL/healthz" | tr -d '\r' | grep -i '^retry-after')" ]; then pass "정상 응답에는 Retry-After가 없다"; else fail "정상 응답에 Retry-After가 붙는다"; fi
 if [ "$(req 203.0.113.11 POST /)" = 200 ]; then pass "다른 IP는 영향받지 않는다"; else fail "한도를 넘긴 IP 때문에 다른 IP도 막혔다"; fi
-if [ "$(burst "$ip" GET 60 / | count 200)" -eq 60 ]; then pass "한도를 넘긴 IP도 읽기 요청 60번은 모두 200"; else fail "읽기 요청이 제한됐다"; fi
+if [ "$(burst "$ip" GET 30 / | count 200)" -eq 30 ]; then pass "쓰기 한도를 넘긴 IP도 읽기 요청 30번은 모두 200"; else fail "쓰기 한도 때문에 읽기 요청이 제한됐다"; fi
 if [ "$(burst "$ip" GET 30 /healthz | count 200)" -eq 30 ]; then pass "한도를 넘긴 IP도 /healthz 30번은 모두 200"; else fail "/healthz가 제한됐다"; fi
 n=0
 for method in PUT DELETE PATCH; do
@@ -240,6 +240,16 @@ for method in PUT DELETE PATCH; do
 done
 sleep 3
 if [ "$(req "$ip" POST /)" = 200 ]; then pass "3초 뒤 같은 IP의 쓰기가 다시 통과한다"; else fail "3초가 지나도 쓰기가 계속 막힌다"; fi
+
+echo "[9b] 읽기 요청 속도 제한 (IP당 초당 ${LIMIT_READ_RATE}건, burst ${LIMIT_READ_BURST})"
+ip=203.0.113.30
+codes=$(burst "$ip" GET 150 /)
+ok=$(echo "$codes" | count 200); limited=$(echo "$codes" | count 429)
+if [ "$ok" -ge 41 ] && [ "$limited" -ge 20 ] && [ $((ok + limited)) -eq 150 ]; then pass "GET 150번 중 ${ok}번 통과, ${limited}번 429"; else fail "GET 150번의 결과가 이상하다: $(echo "$codes" | sort | uniq -c | tr -s ' \n' ' ')"; fi
+# 캐시가 주는 응답도 세야 한다. 세지 않으면 한 IP가 연결과 대역폭을 끝없이 쓸 수 있다.
+if [ "$(burst "$ip" GET 60 /api/v1/stations | count 429)" -ge 10 ]; then pass "캐시되는 경로의 읽기도 제한된다"; else fail "캐시되는 경로의 읽기가 제한되지 않는다"; fi
+if [ "$(req 203.0.113.31 GET /)" = 200 ]; then pass "다른 IP의 읽기는 영향받지 않는다"; else fail "한 IP의 읽기 때문에 다른 IP도 막혔다"; fi
+if [ "$(burst "$ip" GET 60 /healthz | count 200)" -eq 60 ]; then pass "읽기 한도를 넘긴 IP도 /healthz는 200"; else fail "/healthz가 읽기 제한에 걸린다"; fi
 
 echo "[10] 동시 연결 제한 (IP당 ${LIMIT_CONN_PER_IP}개, 서버 전체 ${LIMIT_CONN_TOTAL}개)"
 hold 203.0.113.40 3
@@ -260,8 +270,8 @@ if [ "$(wait_for_status 203.0.113.53 GET / 200)" = 200 ]; then pass "연결이 �
 
 echo "[11] 한도 설정 (환경변수)"
 # 셸 값이 .env보다 우선하므로 빈 값으로 덮어써서 .env에 한도가 있어도 compose의 기본값(${VAR:-5})이 고르게 한다. env -u로 지우면 .env 값을 읽는다.
-defaults=$(LIMIT_WRITE_RATE= LIMIT_WRITE_BURST= LIMIT_CONN_PER_IP= LIMIT_CONN_TOTAL= $DC config 2>/dev/null)
-for pair in LIMIT_WRITE_RATE=5 LIMIT_WRITE_BURST=20 LIMIT_CONN_PER_IP=30 LIMIT_CONN_TOTAL=400; do
+defaults=$(LIMIT_WRITE_RATE= LIMIT_WRITE_BURST= LIMIT_READ_RATE= LIMIT_READ_BURST= LIMIT_CONN_PER_IP= LIMIT_CONN_TOTAL= $DC config 2>/dev/null)
+for pair in LIMIT_WRITE_RATE=5 LIMIT_WRITE_BURST=20 LIMIT_READ_RATE=20 LIMIT_READ_BURST=40 LIMIT_CONN_PER_IP=30 LIMIT_CONN_TOTAL=400; do
     if echo "$defaults" | grep -Eq "^ +${pair%%=*}: \"?${pair#*=}\"?\$"; then pass "환경변수가 없으면 ${pair%%=*}는 ${pair#*=}"; else fail "${pair%%=*}의 기본값이 기대(${pair#*=})와 다르다"; fi
 done
 # 값이 틀렸을 때 한도 없이 조용히 뜨면 과부하 방어가 꺼진 줄 모르고 운영한다
@@ -473,6 +483,61 @@ if [ -n "$seen" ] && [ "$(python3 -c "print(int(float('$seen')))")" = "$want" ];
 
 set_mode off || fail "off로 nginx가 뜨지 않는다"
 if [ "$(aop_status no_cert)" = 200 ]; then pass "off: 인증서를 요구하지 않는다 (문제가 생겼을 때 끄는 용도)"; else fail "off: 인증서 없는 요청이 200이 아니다: $(aop_status no_cert)"; fi
+
+echo "[19] 공개 조회 캐시 (#69)"
+TRAINS=/api/v1/stations/K312/trains
+# 응답을 "캐시상태 api가 받은 요청ID"로 줄인다. api가 받은 요청 ID가 같으면 api를 다시 부르지 않은 것이다.
+summary() { tr -d '\r' | awk 'tolower($1)=="x-cache-status:"{cache=$2} match($0, /request_id=[0-9a-f]+/){id=substr($0, RSTART+11, RLENGTH-11)} END{print (cache ? cache : "-"), id}'; }
+# 요청마다 IP를 바꿔서 읽기 한도에 걸리지 않게 한다. 사용: cget 경로 [curl 옵션...]
+cget() { local path=$1; shift; ec -s -m 10 -i -H "CF-Connecting-IP: 198.51.100.$((RANDOM % 250 + 1))" "$@" "$EURL$path" | summary; }
+same_id() { [ -n "${1#* }" ] && [ "${1#* }" = "${2#* }" ]; }
+# 같은 요청을 두 번 보내 api가 두 번 다 받았는지 본다. 사용: not_cached 설명 경로 [curl 옵션...]
+not_cached() {
+    local label=$1 path=$2; shift 2
+    local first second; first=$(cget "$path" "$@"); second=$(cget "$path" "$@")
+    if [ -n "${first#* }" ] && [ -n "${second#* }" ] && ! same_id "$first" "$second"; then pass "$label"; else fail "$label: 두 응답이 같거나 비었다 ($first / $second)"; fi
+}
+
+first=$(cget "$TRAINS?direction=YONGMUN"); second=$(cget "$TRAINS?direction=YONGMUN")
+if [ "${first%% *}" = MISS ] && [ "${second%% *}" = HIT ] && same_id "$first" "$second"; then pass "같은 역과 방면은 MISS 다음 HIT이고 api를 한 번만 부른다"; else fail "캐시되지 않는다 ($first / $second)"; fi
+other=$(cget "$TRAINS?direction=MUNSAN")
+if [ "${other%% *}" = MISS ]; then pass "방면이 다르면 따로 저장한다"; else fail "다른 방면이 같은 캐시를 쓴다 ($other)"; fi
+padded=$(cget "$TRAINS?x=$RANDOM&direction=YONGMUN&y=1")
+if [ "${padded%% *}" = HIT ] && same_id "$first" "$padded"; then pass "모르는 쿼리를 붙여도 같은 캐시를 쓴다"; else fail "모르는 쿼리로 캐시를 피해 간다 ($padded)"; fi
+# nginx는 쿼리 이름의 대소문자를 가리지 않고 앱은 가린다. 앱이 원래 쿼리를 받으면 다른 방면의 응답이 이 방면의 캐시에 저장된다.
+body=$(ec -s -m 10 "$EURL/api/v1/stations/K313/trains?Direction=MUNSAN&direction=YONGMUN")
+if echo "$body" | grep -q 'query=direction=MUNSAN$'; then pass "캐시 키로 쓴 방면만 api에 전달한다"; else fail "캐시 키와 api가 받은 쿼리가 다르다: $body"; fi
+list1=$(cget /api/v1/stations); list2=$(cget "/api/v1/stations?x=1")
+if [ "${list2%% *}" = HIT ] && same_id "$list1" "$list2"; then pass "역 목록도 저장하고 쿼리는 무시한다"; else fail "역 목록이 캐시되지 않는다 ($list1 / $list2)"; fi
+
+hdr=$(mktemp); ec -s -m 10 -o /dev/null -D - "$EURL$TRAINS?direction=YONGMUN" > "$hdr"
+rid=$(header "$hdr" x-request-id)
+if [[ "$rid" =~ ^[0-9a-f]{32}$ ]] && [ "$rid" != "${first#* }" ] && [ "$(grep -ci '^x-request-id' "$hdr")" -eq 1 ]; then pass "캐시가 준 응답에도 이 요청의 X-Request-ID가 한 번만 붙는다"; else fail "캐시 응답의 요청 ID가 다르다: ${rid:-없음}"; fi
+if log_line "$rid" | grep -q 'upstream=- cache=HIT'; then pass "접근 로그에 cache=HIT가 남는다"; else fail "접근 로그에 HIT가 없다: $(log_line "$rid")"; fi
+rm -f "$hdr"
+
+not_cached "오류 응답(404, no-store)은 저장하지 않는다" "/api/v1/stations/NONE/trains?direction=YONGMUN"
+not_cached "private 응답은 저장하지 않는다" "/api/v1/stations/PRIVATE/trains?direction=YONGMUN"
+not_cached "Set-Cookie가 있는 응답은 저장하지 않는다" "/api/v1/stations/COOKIE/trains?direction=YONGMUN"
+not_cached "정한 경로 밖은 앱이 public을 붙여도 저장하지 않는다" /api/v1/devices/me
+not_cached "쓰기 요청의 응답은 저장하지 않는다" "$TRAINS?direction=YONGMUN" -X POST
+
+# 응답이 늦은 역에 동시에 20개를 보내고 캐시 상태를 센다.
+crowd() { $DC exec -T edge-client sh -c "for i in \$(seq 1 20); do curl -s -m 10 -o /dev/null -D - -H \"CF-Connecting-IP: 198.51.100.\$i\" '$EURL/api/v1/stations/SLOW/trains?direction=YONGMUN' & done; wait" | tr -d '\r' | awk 'tolower($1)=="x-cache-status:"{print $2}'; }
+# 서버 전체 동시 연결 한도(시험 값 5)에 걸리지 않게 이 시험만 운영 기본값으로 띄운다.
+LIMIT_CONN_TOTAL=400 set_mode off || fail "연결 한도를 늘려 nginx가 뜨지 않는다"
+states=$(crowd)
+if [ "$(echo "$states" | count MISS)" -eq 1 ] && [ "$(echo "$states" | count HIT)" -eq 19 ]; then pass "캐시가 비었을 때 동시에 20개가 와도 api는 하나만 받는다"; else fail "빈 캐시에 요청이 몰린다: $(echo "$states" | sort | uniq -c | tr -s ' \n' ' ')"; fi
+sleep 3
+states=$(crowd)
+if [ "$(echo "$states" | count EXPIRED)" -eq 1 ] && [ "$(echo "$states" | count UPDATING)" -eq 19 ]; then pass "캐시가 만료된 순간 동시에 20개가 와도 api는 하나만 받는다"; else fail "만료된 캐시에 요청이 몰린다: $(echo "$states" | sort | uniq -c | tr -s ' \n' ' ')"; fi
+
+# 배포 뒤 스모크는 nginx 컨테이너 안에서 부른다. 캐시가 답하면 새 api가 고장 나도 통과한다.
+cget "$TRAINS?direction=YONGMUN" > /dev/null
+inside() { $DC exec -T nginx curl -s -m 10 -i "http://127.0.0.1$TRAINS?direction=YONGMUN" | summary; }
+one=$(inside); two=$(inside); after=$(cget "$TRAINS?direction=YONGMUN")
+if [ "${one%% *}" = BYPASS ] && ! same_id "$one" "$two"; then pass "nginx 컨테이너 안에서 부르면 캐시를 건너뛴다"; else fail "스모크가 캐시된 응답을 본다 ($one / $two)"; fi
+if same_id "$two" "$after"; then pass "건너뛴 응답으로 캐시를 새로 채운다"; else fail "캐시가 옛 응답을 계속 준다 ($two / $after)"; fi
 
 if [ "$failures" -eq 0 ]; then
     echo "nginx 시험 통과"
