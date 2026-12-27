@@ -21,6 +21,7 @@ class ComposeMemoryBudgetTest {
             Set.of(
                     "mysql",
                     "worker",
+                    "api",
                     "prometheus",
                     "grafana",
                     "nginx",
@@ -74,7 +75,20 @@ class ComposeMemoryBudgetTest {
 
     private static long alwaysOnTotalMiB() throws IOException {
         Map<String, Long> limits = memoryLimitsMiB();
-        return ALWAYS_ON.stream().mapToLong(limits::get).sum();
+        Map<String, Object> services = services();
+        return ALWAYS_ON.stream()
+                .mapToLong(name -> limits.get(name) * replicas(services.get(name)))
+                .sum();
+    }
+
+    // 한도는 복제본마다 따로 적용되므로, 2개를 띄우면 서버에서는 한도의 2배까지 쓴다.
+    @SuppressWarnings("unchecked")
+    private static int replicas(Object service) {
+        Object deploy = ((Map<String, Object>) service).get("deploy");
+        if (deploy == null) {
+            return 1;
+        }
+        return (int) ((Map<String, Object>) deploy).getOrDefault("replicas", 1);
     }
 
     @SuppressWarnings("unchecked")

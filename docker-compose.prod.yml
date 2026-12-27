@@ -9,6 +9,12 @@ services:
       SPRING_PROFILES_ACTIVE: prod
     restart: unless-stopped
 
+  api:
+    profiles: !reset []
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+    restart: unless-stopped
+
   prometheus:
     restart: unless-stopped
 

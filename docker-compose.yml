@@ -111,6 +111,47 @@ services:
     stop_grace_period: 40s
     logging: *default-logging
 
+  # 사용자 요청에 답하는 역할이다. 하나씩 교체하는 배포(ops/rolling.sh) 동안 끊기지 않게 2개를 띄운다.
+  # 밖에서는 nginx를 거쳐서만 들어오므로 호스트 포트를 열지 않는다. 서울 키와 디스코드 웹훅은 쓰지 않아서 넘기지 않는다.
+  api:
+    profiles: ["app"]
+    build: .
+    image: ${APP_IMAGE:-gyeongjung-server}
+    <<: *shared-host
+    cpu_shares: 512
+    cap_drop: [ALL]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      APP_ROLE: api
+      SERVER_PORT: "8080"
+      DB_URL: jdbc:mysql://mysql:3306/gyeongjung
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-5}
+      DB_CONNECTION_TIMEOUT_MS: ${DB_CONNECTION_TIMEOUT_MS:-3000}
+      # 연결 대기 3초와 합쳐도 nginx가 기다리는 5초를 넘지 않아야 한다. 그래서 worker의 값(.env)을 따르지 않는다.
+      DB_QUERY_TIMEOUT_MS: "2000"
+      DB_CONNECT_TIMEOUT_MS: ${DB_CONNECT_TIMEOUT_MS:-3000}
+      DB_SOCKET_TIMEOUT_MS: ${DB_SOCKET_TIMEOUT_MS:-60000}
+      # 비우면 로그 파일을 만들지 않고 표준 출력에만 쓴다. 두 복제본이 파일 하나에 쓰면 로그가 섞인다.
+      LOGGING_FILE_NAME: ""
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError"
+      MANAGEMENT_SERVER_ADDRESS: 0.0.0.0
+    # 이미지의 HEALTHCHECK와 같은 검사다. 롤링 교체는 compose에 적힌 것만 읽는다.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    deploy:
+      replicas: 2
+    mem_limit: 512m
+    stop_grace_period: 40s
+    logging: *default-logging
+
   prometheus:
     image: prom/prometheus:v3.17.0
     <<: *shared-host
