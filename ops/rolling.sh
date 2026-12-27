@@ -26,6 +26,8 @@ poll=${ROLLING_POLL_SECONDS:-5}
 stop_timeout=${ROLLING_STOP_TIMEOUT:-40}
 
 compose() { docker compose -p "$project" "$@"; }
+# up에 --no-deps를 붙이지 않는다. Compose 2.24.0은 depends_on을 해시에 넣는데 --no-deps가 그것을 빼서, 새 복제본의 해시가 config --hash와 달라진다.
+# 의존하는 서비스(mysql)는 --no-recreate라서 바뀌지 않는다.
 container_hash() { docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$1"; }
 health_of() { docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$1"; }
 
@@ -97,7 +99,7 @@ classify
 # 옛 복제본이 없으면 교체할 것은 없고 모자란 수만 채운다. 하나가 지워지거나 멈춰 있어도 설정이 같으면 "최신"으로 보이기 때문이다.
 # 이미 다 떠 있으면 compose가 아무것도 바꾸지 않는다.
 if [ -z "$stale" ]; then
-    compose up -d --no-build --no-deps --no-recreate --scale "$service=$replicas" "$service" || exit 10
+    compose up -d --no-build --no-recreate --scale "$service=$replicas" "$service" || exit 10
     wait_fresh_healthy || fail_unhealthy
     echo "옛 복제본이 없다. ${replicas}개가 모두 떠 있다: $service"
     exit 0
@@ -106,7 +108,7 @@ fi
 for old in $stale; do
     echo "옛 복제본 교체: $old"
     # 새 복제본을 먼저 추가한다. 이미 충분히 있으면(중단된 교체를 이어받는 경우) 더 만들지 않는다.
-    compose up -d --no-build --no-deps --no-recreate --scale "$service=$((replicas + 1))" "$service" || exit 10
+    compose up -d --no-build --no-recreate --scale "$service=$((replicas + 1))" "$service" || exit 10
     wait_fresh_healthy || fail_unhealthy
     [ "$settle" -gt 0 ] && sleep "$settle"
     docker stop -t "$stop_timeout" "$old" > /dev/null || { echo "옛 복제본을 내리지 못했다: $old" >&2; exit 10; }
