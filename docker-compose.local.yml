@@ -2,3 +2,6 @@ services:
   worker:
     environment:
       SPRING_PROFILES_ACTIVE: local
+  api:
+    environment:
+      SPRING_PROFILES_ACTIVE: local

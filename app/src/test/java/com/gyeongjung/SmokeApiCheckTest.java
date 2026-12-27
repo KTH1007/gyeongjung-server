@@ -16,11 +16,13 @@ import org.yaml.snakeyaml.Yaml;
 // 스모크가 api를 보지 않으면 외부 요청이 모두 실패하는 배포도 성공으로 끝난다.
 class SmokeApiCheckTest {
 
-    // nginx를 거친 요청은 FAKE_BROKEN_PATH가 든 주소만 실패한다. 받은 주소는 파일에 남긴다.
+    // worker는 늘 정상이라 종료 코드가 api 검사만으로 정해진다. nginx를 거친 요청은 FAKE_BROKEN_PATH가 든 주소만 실패한다. 받은 주소는 파일에
+    // 남긴다.
     private static final String FAKE_DOCKER =
             """
             #!/bin/bash
             case "$*" in
+              *"GET /actuator/health "*) echo '{"status":"UP"}' ;;
               *" exec -T nginx wget "*)
                 echo "${@: -1}" >> "$FAKE_DIR/requests.txt"
                 [[ -z "$FAKE_BROKEN_PATH" || "${@: -1}" != *"$FAKE_BROKEN_PATH"* ]] ;;
@@ -38,21 +40,30 @@ class SmokeApiCheckTest {
             echo '{"data":{"result":[]}}'
             """;
 
+    // KST 02:00. 수집하지 않는 시간이라 수집 검사를 건너뛴다.
+    private static final String FAKE_DATE =
+            """
+            #!/bin/bash
+            case "$*" in *%H%M*) echo 1700 ;; *) echo 0 ;; esac
+            """;
+
     @TempDir private Path temp;
 
     @BeforeEach
     void 가짜_명령을_놓는다() throws IOException {
         installFake("docker", FAKE_DOCKER);
         installFake("curl", FAKE_CURL);
+        installFake("date", FAKE_DATE);
     }
 
     @Test
     void api가_모두_수집되고_공개_경로가_응답하면_통과한다() throws IOException, InterruptedException {
         // when
-        String output = smoke(String.valueOf(apiReplicas()), "");
+        Result result = smoke(String.valueOf(apiReplicas()), "");
 
         // then
-        assertThat(output)
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(result.output())
                 .contains("OK   api up")
                 .contains("OK   /api/v1/stations\n")
                 .contains("OK   /api/v1/stations/K312/trains?direction=YONGMUN\n");
@@ -65,28 +76,31 @@ class SmokeApiCheckTest {
     @Test
     void api가_하나라도_모자라면_실패한다() throws IOException, InterruptedException {
         // when
-        String output = smoke(String.valueOf(apiReplicas() - 1), "");
+        Result result = smoke(String.valueOf(apiReplicas() - 1), "");
 
         // then
-        assertThat(output).contains("FAIL api 타깃이 up이 아니다 (1/2)");
+        assertThat(result.exitCode()).isEqualTo(1);
+        assertThat(result.output()).contains("FAIL api 타깃이 up이 아니다 (1/2)");
     }
 
     @Test
     void api가_모두_없으면_0개로_세어_실패한다() throws IOException, InterruptedException {
         // when
-        String output = smoke("", "");
+        Result result = smoke("", "");
 
         // then
-        assertThat(output).contains("FAIL api 타깃이 up이 아니다 (0/2)");
+        assertThat(result.exitCode()).isEqualTo(1);
+        assertThat(result.output()).contains("FAIL api 타깃이 up이 아니다 (0/2)");
     }
 
     @Test
     void 공개_경로가_하나라도_응답하지_않으면_실패한다() throws IOException, InterruptedException {
         // when
-        String output = smoke(String.valueOf(apiReplicas()), "/trains");
+        Result result = smoke(String.valueOf(apiReplicas()), "/trains");
 
         // then
-        assertThat(output)
+        assertThat(result.exitCode()).isEqualTo(1);
+        assertThat(result.output())
                 .contains("OK   /api/v1/stations\n")
                 .contains("FAIL /api/v1/stations/K312/trains?direction=YONGMUN");
     }
@@ -103,7 +117,7 @@ class SmokeApiCheckTest {
         return (Integer) deploy.get("replicas");
     }
 
-    private String smoke(String apiCount, String brokenPath)
+    private Result smoke(String apiCount, String brokenPath)
             throws IOException, InterruptedException {
         Path smoke = RepositoryRoot.path().toAbsolutePath().normalize().resolve("ops/smoke.sh");
         File output = temp.resolve("output.txt").toFile();
@@ -122,7 +136,7 @@ class SmokeApiCheckTest {
             process.destroyForcibly();
         }
         assertThat(finished).as("smoke.sh가 60초 안에 끝나야 한다").isTrue();
-        return Files.readString(output.toPath());
+        return new Result(process.exitValue(), Files.readString(output.toPath()));
     }
 
     private void installFake(String name, String script) throws IOException {
@@ -130,4 +144,6 @@ class SmokeApiCheckTest {
         Files.writeString(file, script);
         assertThat(file.toFile().setExecutable(true)).as("가짜 %s를 실행 가능하게 만든다", name).isTrue();
     }
+
+    private record Result(int exitCode, String output) {}
 }
