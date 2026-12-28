@@ -3,3 +3,5 @@ collection_gap: collector
 api_call_ledger: collector
 event_publication: framework
 station: station
+holiday: schedule
+schedule_batch: schedule

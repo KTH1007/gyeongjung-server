@@ -92,6 +92,16 @@ ops:
     # 비면 디스코드로 보내지 않고 로그로만 남긴다. 주소는 환경 변수로만 받는다.
     webhook-url: ${DISCORD_WEBHOOK_URL:}
 
+holiday:
+  batch:
+    enabled: false   # 로컬과 시험이 실제 특일 API를 부르지 않게 운영 설정에서만 켠다.
+  api:
+    base-url: https://apis.data.go.kr
+    # 빈 기본값은 키가 없을 때 자리표시자 오류 대신 holiday.api.key 검증 오류로 알리려는 것이다.
+    key: ${HOLIDAY_KEY:}
+    connect-timeout: 3s
+    read-timeout: 10s
+
 seoul:
   # source(live)는 기본값을 두지 않는다. 로컬과 시험이 실제 키로 서울 API를 부르지 않게 운영 설정에서만 켠다.
   api:

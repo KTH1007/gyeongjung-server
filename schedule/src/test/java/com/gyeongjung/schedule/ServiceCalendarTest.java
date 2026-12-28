@@ -1,0 +1,60 @@
+package com.gyeongjung.schedule;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.gyeongjung.shared.AppTimeZone;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+class ServiceCalendarTest {
+
+    private static final LocalDate MONDAY = LocalDate.of(2026, 12, 28);
+    private static final LocalDate SATURDAY = LocalDate.of(2026, 12, 26);
+    private static final LocalDate SUNDAY = LocalDate.of(2026, 12, 27);
+    private static final LocalDate CHRISTMAS_FRIDAY = LocalDate.of(2026, 12, 25);
+
+    private final ServiceCalendar calendar =
+            new ServiceCalendar(Set.of(CHRISTMAS_FRIDAY)::contains);
+
+    @Test
+    void 새벽_4시_전에_지난_열차는_전날_운행일이다() {
+        // given
+        Instant justBeforeFour = AppTimeZone.parseKst("2026-12-28 03:59:59");
+
+        // when
+        LocalDate serviceDate = calendar.serviceDate(justBeforeFour);
+
+        // then
+        assertThat(serviceDate).isEqualTo(SUNDAY);
+    }
+
+    @Test
+    void 새벽_4시부터는_당일_운행일이다() {
+        // given
+        Instant four = AppTimeZone.parseKst("2026-12-28 04:00:00");
+
+        // when
+        LocalDate serviceDate = calendar.serviceDate(four);
+
+        // then
+        assertThat(serviceDate).isEqualTo(MONDAY);
+    }
+
+    @Test
+    void 평일은_평일표를_쓴다() {
+        assertThat(calendar.kindOf(MONDAY)).isEqualTo(TimetableKind.WEEKDAY);
+    }
+
+    @Test
+    void 토요일과_일요일은_휴일표를_쓴다() {
+        assertThat(calendar.kindOf(SATURDAY)).isEqualTo(TimetableKind.HOLIDAY);
+        assertThat(calendar.kindOf(SUNDAY)).isEqualTo(TimetableKind.HOLIDAY);
+    }
+
+    @Test
+    void 평일인_공휴일은_휴일표를_쓴다() {
+        assertThat(calendar.kindOf(CHRISTMAS_FRIDAY)).isEqualTo(TimetableKind.HOLIDAY);
+    }
+}
