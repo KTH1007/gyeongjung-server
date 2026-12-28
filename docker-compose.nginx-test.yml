@@ -44,6 +44,8 @@ services:
     networks:
       default: {}
       edge:
+        # 주소를 정해 두지 않으면 먼저 뜬 nginx가 edge-client의 고정 주소를 받아 가서 edge-client가 뜨지 못할 때가 있다.
+        ipv4_address: 173.245.48.3
         # 시험용 도메인 이름으로 edge 네트워크의 클라이언트가 HTTPS 인증서 이름 검증까지 하며 접속한다
         aliases: [api.gyeongjung.test]
 
