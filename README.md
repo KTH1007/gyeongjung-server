@@ -11,7 +11,20 @@
 
 ## 기술 스택
 
-Java 25, Spring Boot 4.1, Gradle(Kotlin DSL), MySQL 8.4, Flyway, Spring Modulith, Micrometer, Prometheus, Grafana, Docker Compose, GitHub Actions
+Java 25, Spring Boot 4.2, Gradle(Kotlin DSL), MySQL 8.4, Flyway, Spring Modulith, Micrometer, Prometheus, Grafana, Docker Compose, GitHub Actions
+
+## API 문서
+
+로컬에서 api를 띄우고 `http://localhost:8080/swagger-ui.html`을 엽니다. 운영에는 문서 화면이 없습니다.
+
+```bash
+docker compose up -d mysql
+APP_ROLE=api SERVER_PORT=8080 SPRING_PROFILES_ACTIVE=local DB_PASSWORD='<.env의 값>' ./gradlew :app:bootRun
+```
+
+인텔리제이로 실행할 때는 `GyeongjungApplication` 실행 설정에 같은 환경 변수를 넣습니다.
+
+로컬에는 최근 열차 위치가 없어서 열차 목록은 비어 있습니다.
 
 ## 데이터 출처
 
