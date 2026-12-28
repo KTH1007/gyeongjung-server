@@ -159,6 +159,25 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
 - **지난 수집 끊김**: 끊김이 지나간 뒤에야 5분을 넘은 걸 알았다. 실패가 5분을 넘기 전에 회복했는데 성공 사이는 5분을 넘었거나, worker가 밤을 넘겨 꺼져 있다 다시 떴을 때 밤 앞 구간이다. 본문은 `HH:mm:ss ~ HH:mm:ss (N분, 원인 X)`이고 `collection_gap`에 닫힌 행으로 남는다. 이미 끝났으니 반복되는지만 본다.
 - **운행 종료로 끊김 마감**: 끊긴 채 01:00이 지나 그날 구간을 01:00에 닫았다. 05:00 뒤에도 실패하면 그날 구간으로 `WARN 수집 끊김`이 새로 온다.
 
+### 디스코드 메시지 `[환경] WARN 공휴일 갱신 실패` (#129)
+- **의미**: 특일 API에서 앞으로 12개월의 공휴일을 받지 못했다. 저장된 공휴일을 그대로 쓰므로 바로 문제가 되지는 않는다. 하루 뒤 다시 시도하고, 그때도 실패하면 다시 알린다.
+- **먼저 볼 것**: 본문 끝의 원인. `403`이면 키가 틀렸거나 만료됐고, `timed out`이면 API가 느린 것이고, `결과 코드 N`이면 API가 오류를 준 것이다.
+- **조치**: 키 문제면 `docs/deploy.md`의 "특일 API 키". 그 밖에는 다음 날을 기다린다. 며칠 이어지면 가까운 공휴일이 들어 있는지 보고, 없으면 아래처럼 손으로 넣는다.
+
+### 임시공휴일을 손으로 넣는다 (#129)
+특일 API에 늦게 올라온 임시공휴일은 빠질 수 있고, 그러면 그날 열차를 평일 시간표와 비교한다. 날짜와 이름을 바꿔 서버에서 실행한다. 재시작 없이 반영된다.
+```
+DAY=2027-05-06; NAME=임시공휴일
+sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -u"$MYSQL_USER" gyeongjung' <<SQL
+insert into holiday (holiday_date, name, manual, created_at, updated_at)
+values ('$DAY', '$NAME', true, utc_timestamp(3), utc_timestamp(3)) as entered
+on duplicate key update name = entered.name, manual = true, updated_at = entered.updated_at;
+select holiday_date, name, manual from holiday where holiday_date = '$DAY';
+SQL
+```
+- `manual`이 `1`인 줄이 나오면 들어간 것이다. 배치는 이 행을 고치거나 지우지 않는다.
+- 취소된 공휴일은 배치가 지우지 않는다. `delete from holiday where holiday_date = '날짜'`로 지운다.
+
 ### UptimeRobot 메일 `경중 수집 지연` Down (#69)
 - **의미**: 서버 밖에서 5분마다 공개 주소의 열차 조회를 불러 본 결과, 응답에 `"status":"DELAYED"`가 있다(운행 시간에 마지막 수집 후 5분 넘게 지남). 디스코드와 상관없이 메일로 온다.
 - **먼저 볼 것**: 메일의 사유. `Keyword has been found`이면 수집이 멈춘 것이다. 사유가 다르면 api나 nginx, Cloudflare 문제일 수 있다.
@@ -243,6 +262,7 @@ worker의 디스코드 전송은 재시도하지 않고, 실패하면 worker 로
   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T worker sh -c 'ls -l /var/log/gyeongjung; zgrep -nE "APPLICATION FAILED|Exception|ERROR|Caused by" /var/log/gyeongjung/gyeongjung.log.*.gz | tail -40'
   ```
   - 그 로그에 `SeoulApiProperties failed`와 `Property: seoul.api.key`(`Value: ""`)가 있으면 운영 설정이 실시간 소스를 켰는데 서버 `.env`의 `SEOUL_KEY`가 없거나 비었다. 롤백으로 지금은 이전 버전이 돌고 있으니, 키를 넣고(`docs/deploy.md`의 "서울 API 키") **실패한 커밋**을 `tag`에 넣어 다시 배포한다. `Reason`은 언어 설정에 따라 달라서(로컬은 "공백일 수 없습니다") 속성 이름으로 찾는다. 키 값은 비었을 때만 실패하므로 로그에 실제 키가 나오지 않는다.
+  - `HolidayApiProperties failed`와 `Property: holiday.api.key`가 있으면 같은 이유로 `HOLIDAY_KEY`가 없는 것이다. `docs/deploy.md`의 "특일 API 키"대로 넣고 같은 방법으로 다시 배포한다.
 - **"nginx가 unhealthy다" 또는 "nginx가 시간 안에 healthy가 되지 않았다"**: 새 설정으로 nginx가 뜨지 못했다(#61부터 배포가 기다린다). 롤백으로 이전 설정의 nginx가 다시 떠 있어서 `docker compose logs nginx`에는 실패한 컨테이너의 로그가 없다. 배포가 롤백 전에 실패한 nginx의 마지막 50줄을 남기므로 **배포 워크플로 로그의 "nginx 로그(마지막 50줄)"** 아래에서 `emerg`를 찾고, 서버 `.env` 값(`AOP_VERIFY` 등)과 인증서 볼륨처럼 CI가 못 보는 것부터 본다.
 - **"스모크" 아래에 `FAIL` 줄이 있다**: worker는 시작했는데 스모크의 검사 하나가 실패한 것이다(예: Prometheus 타깃). 이 경우 앱 로그에는 `APPLICATION FAILED`가 없다. 배포 워크플로 로그의 `스모크 (n/m)` 아래 `FAIL` 줄과 `ops/smoke.sh`를 본다.
   - `FAIL 수집을 한 번도 하지 않았다`: 새 worker가 운행 시간인데 서울을 부르지 않았다. 다른 worker가 수집 잠금을 쥐고 있거나(`다른 worker가 수집 잠금을 쥐고 있어 대기한다`) 폴링이 시작되지 않은 것이다.
