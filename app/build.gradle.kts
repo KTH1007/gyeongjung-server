@@ -18,9 +18,14 @@ dependencies {
     implementation("org.springframework.modulith:spring-modulith-starter-jpa")
     implementation("io.micrometer:micrometer-registry-prometheus")
     // API 문서 화면은 로컬(bootRun)에서만 쓴다. 설정으로 끄면 화면 파일이 /webjars에 남아 열리므로 운영 jar에 넣지 않는다.
-    developmentOnly(libs.springdoc.webmvc.ui)
-    // 없으면 springdoc이 요구하는 Jackson 버전이 운영 jar까지 바꾼다.
-    developmentOnly(enforcedPlatform(libs.spring.boot.dependencies))
+    // Jackson을 빼지 않으면 springdoc이 요구하는 버전이 운영 jar의 버전까지 올린다. 대신 Boot가 정한 버전을 쓴다.
+    developmentOnly(libs.springdoc.webmvc.ui) {
+        exclude(group = "tools.jackson.core")
+        exclude(group = "tools.jackson.dataformat")
+        exclude(group = "com.fasterxml.jackson.core")
+    }
+    developmentOnly(platform(libs.spring.boot.dependencies))
+    developmentOnly("tools.jackson.dataformat:jackson-dataformat-yaml")
     runtimeOnly("org.flywaydb:flyway-mysql")
     runtimeOnly("com.mysql:mysql-connector-j")
     testImplementation("org.springframework.modulith:spring-modulith-starter-test")
