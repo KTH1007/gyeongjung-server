@@ -55,6 +55,19 @@ start_load() {
     ) &
     LOAD_PID=$!
 }
+# 앞 요청이 끝나기를 기다리지 않고 0.1초마다 하나씩 보낸다. 한 줄씩 덧붙여서 동시에 끝나도 줄이 섞이지 않는다.
+start_parallel_load() {
+    : > "$LOG"
+    rm -f "$STOP"
+    (
+        while [ ! -e "$STOP" ]; do
+            curl -s -o /dev/null -m 10 -w '|%{http_code}|%{time_total}\n' "$URL/" >> "$LOG" 2> /dev/null &
+            sleep 0.1
+        done
+        wait
+    ) &
+    LOAD_PID=$!
+}
 # 요청 도중에 죽이면 마지막 줄이 잘려 가짜 실패가 생기므로, 신호 파일로 한 바퀴를 마치고 멈추게 한다.
 stop_load() {
     [ -n "$LOAD_PID" ] || return 0
@@ -146,6 +159,25 @@ roll=$?
 if [ "$roll" -eq 0 ]; then pass "종료 코드 0"; else fail "종료 코드 $roll: $(tail -3 "$ROLL_OUT" | tr '\n' ' ')"; fi
 if [ "$(api_ids)" = "$before" ]; then pass "원래 복제본 2개가 그대로이고 고장 난 새 복제본만 사라졌다"; else fail "컨테이너가 원래와 다르다: [$(api_ids | tr '\n' ' ')]"; fi
 if [ "$(version_count 4)" -eq 0 ]; then pass "고장 난 버전(4) 컨테이너가 없다"; else fail "고장 난 버전 컨테이너가 남아 있다"; fi
+
+echo "[6] api가 내려간 직후에 nginx의 주소 목록이 바뀌어도 읽기가 실패하지 않는다"
+# nginx는 요청을 처리하는 중에 주소 목록이 바뀌면 살아 있는 api가 있어도 재시도를 포기한다(no live upstreams).
+# 목록은 11초마다 바뀌고(valid=10s 다음 초) 내려간 api를 기다리는 시간은 2초다. 12.5초마다 하나씩 내리면 간격이 1.5초씩 밀려서 한 번은 겹친다.
+# 롤링 중에는 늘 2개 이상이 떠 있으므로 9개로 시작해 2개를 남긴다.
+STUB_VERSION=3 docker compose up -d --no-recreate --scale api=9 api > /dev/null 2>&1
+wait_api_healthy 9 || fail "api 9개가 healthy가 되지 않았다"
+sleep 12
+since=$(date +%s)
+start_parallel_load
+for id in $(api_ids | head -7); do
+    docker kill "$id" > /dev/null
+    sleep 12.5
+done
+stop_load
+report
+met=$(docker compose logs --since "$since" nginx 2>&1 | grep -c 'no live upstreams')
+if [ "$met" -ge 1 ]; then pass "재시도를 포기하는 상황이 ${met}번 생겼다"; else fail "재시도를 포기하는 상황이 생기지 않아 아무것도 재지 못했다"; fi
+if [ "$bad" -eq 0 ]; then pass "읽기 실패 0건 (요청 ${total}건)"; else fail "읽기 ${bad}건 실패 (전체 ${total}건)"; fi
 
 echo
 if [ "$failures" -eq 0 ]; then echo "롤링 시험 통과"; exit 0; fi
