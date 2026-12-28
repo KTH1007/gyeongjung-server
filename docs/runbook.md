@@ -161,7 +161,8 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
 
 ### UptimeRobot 메일 `경중 수집 지연` Down (#69)
 - **의미**: 서버 밖에서 5분마다 공개 주소의 열차 조회를 불러 본 결과, 응답에 `"status":"DELAYED"`가 있다(운행 시간에 마지막 수집 후 5분 넘게 지남). 디스코드와 상관없이 메일로 온다.
-- **먼저 볼 것**: 메일의 사유. `Keyword has been found`이면 수집이 멈춘 것이다. 디스코드에 `수집 끊김`이나 `폴링 멈춤`이 왔으면 위의 그 항목을 따른다. 오지 않았으면 worker가 떠 있는지(`docker compose -p gyeongjung ps worker`)와 아래 "운영 알림이 오지 않을 때"를 본다. 사유가 다르면 api나 nginx, Cloudflare 문제일 수 있다.
+- **먼저 볼 것**: 메일의 사유. `Keyword has been found`이면 수집이 멈춘 것이다. 사유가 다르면 api나 nginx, Cloudflare 문제일 수 있다.
+- **조치**: 디스코드 알림이 왔는지와 상관없이 `docker compose -p gyeongjung ps -a worker`부터 본다. 멈춰 있으면 위 "타깃 다운"의 조치를 따른다. 떠 있으면 위 `수집 끊김`의 로그 명령으로 원인을 찾고, 실패 로그가 없으면 `폴링 멈춤`을 본다. 디스코드 알림이 오지 않았으면 수집을 살린 뒤 아래 "운영 알림이 오지 않을 때"도 본다.
 - **주의**: 01:00에 온 Up 메일은 복구가 아닐 수 있다. 수집을 쉬는 01:00~05:00에는 상태가 `CLOSED`라 Up이 된다. 계속 고장이면 05:05 이후에 다시 Down이 온다.
 
 ### 운영 알림이 오지 않을 때 (#10)
