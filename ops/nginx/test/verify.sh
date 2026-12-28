@@ -539,6 +539,12 @@ one=$(inside); two=$(inside); after=$(cget "$TRAINS?direction=YONGMUN")
 if [ "${one%% *}" = BYPASS ] && ! same_id "$one" "$two"; then pass "nginx 컨테이너 안에서 부르면 캐시를 건너뛴다"; else fail "스모크가 캐시된 응답을 본다 ($one / $two)"; fi
 if same_id "$two" "$after"; then pass "건너뛴 응답으로 캐시를 새로 채운다"; else fail "캐시가 옛 응답을 계속 준다 ($two / $after)"; fi
 
+echo "[20] 처리하던 api가 응답 없이 죽었을 때 쓰기 요청"
+# api가 이미 처리했을 수 있어서 다시 보내면 두 번 처리된다. 읽기를 새 주소 목록으로 다시 시도하는 @retry_read에 쓰기가 섞이지 않는지 본다.
+code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "$URL/drop")
+received=$($DC logs api 2>/dev/null | grep -c '"POST /drop')
+if [ "$code" = 502 ] && [ "$received" -eq 1 ]; then pass "502를 주고 api는 한 번만 받는다"; else fail "상태 코드 $code, api가 ${received}번 받았다"; fi
+
 if [ "$failures" -eq 0 ]; then
     echo "nginx 시험 통과"
 else
