@@ -7,13 +7,18 @@ import com.gyeongjung.station.Station;
 import com.gyeongjung.status.application.ApproachingTrain;
 import com.gyeongjung.status.application.ApproachingTrains;
 import com.gyeongjung.status.application.CollectionState;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
 
 record ApproachingTrainsResponse(
         StationSummary station,
         LineDirection direction,
-        CollectionState collection,
+        @Schema(
+                        description =
+                                "위치 수집 상태. OK는 정상, DELAYED는 5분 넘게 새 위치를 못 받아 목록이 오래됐을 수 있음,"
+                                        + " CLOSED는 수집을 쉬는 시간(01:00~05:00). lastCollectedAt은 한 번도 받지 못했으면 null")
+                CollectionState collection,
         List<TrainResponse> trains) {
 
     static ApproachingTrainsResponse from(ApproachingTrains found) {
@@ -34,9 +39,9 @@ record ApproachingTrainsResponse(
             String destination,
             boolean express,
             boolean lastTrain,
-            CurrentStation currentStation,
+            @Schema(description = "마지막으로 확인된 역. 이미 출발했을 수 있다") CurrentStation currentStation,
             TrainStatus trainStatus,
-            int stopsAway,
+            @Schema(description = "요청한 역까지 남은 역 수. 0이면 그 역에 있다") int stopsAway,
             Instant lastSeenAt) {
 
         static TrainResponse from(ApproachingTrain train) {

@@ -3,10 +3,14 @@ package com.gyeongjung.status.web;
 import com.gyeongjung.station.LineDirection;
 import com.gyeongjung.station.Station;
 import com.gyeongjung.station.StationLine;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 record StationResponse(
-        String code, String name, boolean observable, List<DirectionResponse> directions) {
+        String code,
+        String name,
+        @Schema(description = "false면 서울시가 위치를 주지 않는 역이라 열차 목록이 항상 비어 있다") boolean observable,
+        List<DirectionResponse> directions) {
 
     static StationResponse of(Station station, StationLine line) {
         List<DirectionResponse> directions =
