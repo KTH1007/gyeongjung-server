@@ -46,7 +46,7 @@ class StationController {
             summary = "역으로 다가오는 열차",
             description =
                     """
-                    가까운 열차부터 준다. 최대 15초 동안 캐시되므로 더 자주 불러도 같은 응답이 온다.
+                    가까운 열차부터 준다. 15초 동안 캐시된다.
 
                     오류 응답의 `code`:
                     - 400 `INVALID_REQUEST`: 방면이 없거나 잘못됐거나, 이 역에서 갈 수 없는 방면
@@ -55,7 +55,7 @@ class StationController {
     @GetMapping("/{code}/trains")
     ResponseEntity<ApiResponse<ApproachingTrainsResponse>> trains(
             @Parameter(description = "역 목록의 `code`", example = "K312") @PathVariable String code,
-            @Parameter(description = "역 목록에서 그 역의 `directions`에 있는 값", example = "YONGMUN")
+            @Parameter(description = "역 목록에서 그 역의 `directions[].direction` 값", example = "YONGMUN")
                     @RequestParam
                     LineDirection direction) {
         ApproachingTrainsResponse response =
