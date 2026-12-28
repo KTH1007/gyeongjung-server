@@ -7,6 +7,7 @@ dependencies {
     implementation(project(":shared"))
     implementation(project(":ops"))
     implementation(project(":station"))
+    implementation(project(":schedule"))
     implementation(project(":collector"))
     implementation(project(":status"))
     implementation("org.springframework.boot:spring-boot-starter")
@@ -56,7 +57,7 @@ tasks.test {
         )
         .withPropertyName("repositoryFilesReadByTests")
     // 아직 src가 없는 모듈이 있어서 폴더가 없어도 빈 목록으로 처리되는 fileTree를 쓴다.
-    listOf("shared", "ops", "station", "collector", "status", "app").forEach { inputs.files(rootProject.fileTree("$it/src")) }
+    listOf("shared", "ops", "station", "schedule", "collector", "status", "app").forEach { inputs.files(rootProject.fileTree("$it/src")) }
     // 문서, 스크립트, Dockerfile을 훑는 시험이 있다. RepositoryFiles가 훑는 범위(루트 파일, docs, ops, .github)와 같게 선언한다.
     inputs.files(
         rootProject.fileTree(rootProject.projectDir) { include("*.md", "*.yml", "*.yaml", "Dockerfile") },

@@ -9,6 +9,7 @@ COPY config config
 COPY app app
 COPY shared shared
 COPY station station
+COPY schedule schedule
 COPY collector collector
 COPY status status
 COPY ops ops
