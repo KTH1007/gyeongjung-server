@@ -275,7 +275,9 @@ for pair in LIMIT_WRITE_RATE=5 LIMIT_WRITE_BURST=20 LIMIT_READ_RATE=20 LIMIT_REA
     if echo "$defaults" | grep -Eq "^ +${pair%%=*}: \"?${pair#*=}\"?\$"; then pass "환경변수가 없으면 ${pair%%=*}는 ${pair#*=}"; else fail "${pair%%=*}의 기본값이 기대(${pair#*=})와 다르다"; fi
 done
 # 값이 틀렸을 때 한도 없이 조용히 뜨면 과부하 방어가 꺼진 줄 모르고 운영한다
-if $DC run --rm -T -e LIMIT_WRITE_RATE=abc nginx nginx -t >/dev/null 2>&1; then fail "잘못된 값(abc)인데 nginx가 설정을 받아들였다"; else pass "잘못된 값이면 nginx 설정 검사가 실패한다"; fi
+# 종료 코드만 보면 컨테이너가 뜨지 못한 것도 통과가 되므로 nginx가 값을 거절한 문구를 확인한다
+out=$($DC run --rm -T -e LIMIT_WRITE_RATE=abc nginx nginx -t 2>&1)
+if echo "$out" | grep -q 'invalid rate'; then pass "잘못된 값이면 nginx 설정 검사가 실패한다"; else fail "잘못된 값(abc)을 nginx가 거절하지 않았다: $(echo "$out" | tail -1)"; fi
 
 echo "[12] TLS (nginx 443, 시험용 인증서)"
 # openssl s_client로 협상 결과를 읽는다. 실패하면 "(NONE) (NONE)"이 나오고 응답이 아예 없으면 빈 값이다.

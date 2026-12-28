@@ -44,8 +44,6 @@ services:
     networks:
       default: {}
       edge:
-        # 주소를 정해 두지 않으면 먼저 뜬 nginx가 edge-client의 고정 주소를 받아 가서 edge-client가 뜨지 못할 때가 있다.
-        ipv4_address: 173.245.48.3
         # 시험용 도메인 이름으로 edge 네트워크의 클라이언트가 HTTPS 인증서 이름 검증까지 하며 접속한다
         aliases: [api.gyeongjung.test]
 
@@ -72,3 +70,6 @@ networks:
     ipam:
       config:
         - subnet: 173.245.48.0/29
+          gateway: 173.245.48.1
+          # 나머지 컨테이너는 .4부터 받게 한다. 정해 두지 않으면 먼저 뜬 nginx가 edge-client의 고정 주소(.2)를 받아 갈 때가 있다.
+          ip_range: 173.245.48.4/30
