@@ -159,6 +159,11 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
 - **지난 수집 끊김**: 끊김이 지나간 뒤에야 5분을 넘은 걸 알았다. 실패가 5분을 넘기 전에 회복했는데 성공 사이는 5분을 넘었거나, worker가 밤을 넘겨 꺼져 있다 다시 떴을 때 밤 앞 구간이다. 본문은 `HH:mm:ss ~ HH:mm:ss (N분, 원인 X)`이고 `collection_gap`에 닫힌 행으로 남는다. 이미 끝났으니 반복되는지만 본다.
 - **운행 종료로 끊김 마감**: 끊긴 채 01:00이 지나 그날 구간을 01:00에 닫았다. 05:00 뒤에도 실패하면 그날 구간으로 `WARN 수집 끊김`이 새로 온다.
 
+### UptimeRobot 메일 `경중 수집 지연` Down (#69)
+- **의미**: 서버 밖에서 5분마다 공개 주소의 열차 조회를 불러 본 결과, 응답에 `"status":"DELAYED"`가 있다(운행 시간에 마지막 수집 후 5분 넘게 지남). 디스코드와 상관없이 메일로 온다.
+- **먼저 볼 것**: 메일의 사유. `Keyword has been found`이면 수집이 멈춘 것이다. 디스코드에 `수집 끊김`이나 `폴링 멈춤`이 왔으면 위의 그 항목을 따른다. 오지 않았으면 worker가 떠 있는지(`docker compose -p gyeongjung ps worker`)와 아래 "운영 알림이 오지 않을 때"를 본다. 사유가 다르면 api나 nginx, Cloudflare 문제일 수 있다.
+- **주의**: 01:00에 온 Up 메일은 복구가 아닐 수 있다. 수집을 쉬는 01:00~05:00에는 상태가 `CLOSED`라 Up이 된다. 계속 고장이면 05:05 이후에 다시 Down이 온다.
+
 ### 운영 알림이 오지 않을 때 (#10)
 worker의 디스코드 전송은 재시도하지 않고, 실패하면 worker 로그에 WARN만 남긴다(HTTP 상태나 예외 종류와 알림 제목만, 주소는 남기지 않는다). `sudo -H -u gyeongjung-deploy docker compose -p gyeongjung logs --since 1h worker | grep '디스코드 알림 실패'`로 본다. 웹훅이 비어 있으면 알림이 로그로만 간다(`docs/deploy.md`의 "Discord 웹훅" 4번으로 확인).
 
