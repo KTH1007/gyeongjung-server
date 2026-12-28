@@ -17,6 +17,8 @@ Java 25, Spring Boot 4.2, Gradle(Kotlin DSL), MySQL 8.4, Flyway, Spring Modulith
 
 로컬에서 api를 띄우고 `http://localhost:8080/swagger-ui.html`을 엽니다. 운영에는 문서 화면이 없습니다.
 
+처음이라면 `.env.example`을 `.env`로 복사하고 `DB_PASSWORD`와 `GRAFANA_ADMIN_PASSWORD`를 채웁니다.
+
 ```bash
 docker compose up -d mysql
 APP_ROLE=api SERVER_PORT=8080 SPRING_PROFILES_ACTIVE=local DB_PASSWORD='<.env의 값>' ./gradlew :app:bootRun
