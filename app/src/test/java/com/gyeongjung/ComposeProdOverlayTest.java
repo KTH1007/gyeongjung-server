@@ -411,7 +411,7 @@ class ComposeProdOverlayTest {
     }
 
     @Test
-    void api는_서울_키와_디스코드_웹훅을_받지_않는다() throws IOException, InterruptedException {
+    void api는_외부_API_키와_디스코드_웹훅을_받지_않는다() throws IOException, InterruptedException {
         // given
         Map<String, Object> api = services(effectiveProdConfig("")).get("api");
 
@@ -421,7 +421,17 @@ class ComposeProdOverlayTest {
         // then
         assertThat(passed)
                 .contains("APP_ROLE", "DB_URL")
-                .doesNotContain("SEOUL_KEY", "DISCORD_WEBHOOK_URL");
+                .doesNotContain("SEOUL_KEY", "HOLIDAY_KEY", "DISCORD_WEBHOOK_URL");
+    }
+
+    // .env에 키가 있어도 여기서 넘기지 않으면 worker가 뜨지 못한다.
+    @Test
+    void worker는_외부_API_키를_받는다() throws IOException, InterruptedException {
+        // given
+        Map<String, Object> worker = services(effectiveProdConfig("")).get("worker");
+
+        // when & then
+        assertThat(environmentKeys(worker)).contains("SEOUL_KEY", "HOLIDAY_KEY");
     }
 
     // 롤링 교체(ops/rolling.sh)는 compose에 적힌 헬스체크만 읽고, 이미지의 HEALTHCHECK는 보지 못한다.

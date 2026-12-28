@@ -101,6 +101,7 @@ services:
       DB_CONNECT_TIMEOUT_MS: ${DB_CONNECT_TIMEOUT_MS:-3000}
       DB_SOCKET_TIMEOUT_MS: ${DB_SOCKET_TIMEOUT_MS:-60000}
       SEOUL_KEY: ${SEOUL_KEY:-}
+      HOLIDAY_KEY: ${HOLIDAY_KEY:-}
       # 비면 운영 알림(수집 끊김, 폴링 멈춤)을 로그로만 남긴다.
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError"
@@ -112,7 +113,7 @@ services:
     logging: *default-logging
 
   # 사용자 요청에 답하는 역할이다. 하나씩 교체하는 배포(ops/rolling.sh) 동안 끊기지 않게 2개를 띄운다.
-  # 밖에서는 nginx를 거쳐서만 들어오므로 호스트 포트를 열지 않는다. 서울 키와 디스코드 웹훅은 쓰지 않아서 넘기지 않는다.
+  # 밖에서는 nginx를 거쳐서만 들어오므로 호스트 포트를 열지 않는다. 외부 API 키와 디스코드 웹훅은 쓰지 않아서 넘기지 않는다.
   api:
     profiles: ["app"]
     build: .
