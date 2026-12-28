@@ -16,8 +16,8 @@ record ApproachingTrainsResponse(
         LineDirection direction,
         @Schema(
                         description =
-                                "위치 수집 상태. OK는 정상, DELAYED는 5분 넘게 새 위치를 못 받아 목록이 오래됐을 수 있음,"
-                                        + " CLOSED는 수집을 쉬는 시간(01:00~05:00). lastCollectedAt은 한 번도 받지 못했으면 null")
+                                "위치 수집 상태. OK는 정상, DELAYED는 5분 넘게 수집에 성공하지 못해 목록이 오래됐을 수 있음,"
+                                        + " CLOSED는 수집을 쉬는 시간(01:00~05:00). lastCollectedAt은 마지막으로 수집에 성공한 시각이고 한 번도 없으면 null")
                 CollectionState collection,
         List<TrainResponse> trains) {
 
@@ -41,7 +41,7 @@ record ApproachingTrainsResponse(
             boolean lastTrain,
             @Schema(description = "마지막으로 확인된 역. 이미 출발했을 수 있다") CurrentStation currentStation,
             TrainStatus trainStatus,
-            @Schema(description = "요청한 역까지 남은 역 수. 0이면 그 역에 있다") int stopsAway,
+            @Schema(description = "요청한 역까지 남은 역 수. 0이면 그 역에서 마지막으로 확인된 열차다") int stopsAway,
             Instant lastSeenAt) {
 
         static TrainResponse from(ApproachingTrain train) {
