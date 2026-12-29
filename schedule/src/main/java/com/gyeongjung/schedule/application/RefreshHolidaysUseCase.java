@@ -35,7 +35,7 @@ public class RefreshHolidaysUseCase {
     private final OpsNotifier notifier;
     private final Clock clock;
 
-    // 예외를 밖으로 던지면 반복 실행이 멈춰서, 여기서 알리고 다음 확인 때 다시 시도한다.
+    // 예외를 밖으로 던지면 로그에만 남아서, 여기서 운영 채널에 알리고 다음 확인 때 다시 시도한다.
     public void refreshIfDue() {
         Instant now = clock.instant();
         try {
