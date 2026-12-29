@@ -102,6 +102,7 @@ services:
       DB_SOCKET_TIMEOUT_MS: ${DB_SOCKET_TIMEOUT_MS:-60000}
       SEOUL_KEY: ${SEOUL_KEY:-}
       HOLIDAY_KEY: ${HOLIDAY_KEY:-}
+      KRIC_KEY: ${KRIC_KEY:-}
       # 비면 운영 알림(수집 끊김, 폴링 멈춤)을 로그로만 남긴다.
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError"

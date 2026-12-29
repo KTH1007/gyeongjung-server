@@ -36,6 +36,18 @@ class ProdProfileSettingsTest {
     }
 
     @Test
+    void 운영_설정은_시간표_배치를_켠다() throws IOException {
+        // when
+        PropertySource<?> prod =
+                new YamlPropertySourceLoader()
+                        .load("prod", new ClassPathResource("application-prod.yml"))
+                        .getFirst();
+
+        // then
+        assertThat(prod.getProperty("timetable.batch.enabled")).isEqualTo(true);
+    }
+
+    @Test
     void 운영_설정은_알림_제목에_prod를_붙인다() throws IOException {
         // when
         PropertySource<?> prod =
