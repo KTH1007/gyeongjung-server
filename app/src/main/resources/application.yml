@@ -102,6 +102,18 @@ holiday:
     connect-timeout: 3s
     read-timeout: 10s
 
+timetable:
+  batch:
+    enabled: false   # 로컬과 시험이 실제 KRIC을 부르지 않게 운영 설정에서만 켠다.
+    interval: 1s   # 역 57개의 평일표와 휴일표를 114번 이어서 부르므로 사이를 띄운다.
+
+kric:
+  api:
+    base-url: https://openapi.kric.go.kr
+    key: ${KRIC_KEY:}
+    connect-timeout: 3s
+    read-timeout: 10s
+
 seoul:
   # source(live)는 기본값을 두지 않는다. 로컬과 시험이 실제 키로 서울 API를 부르지 않게 운영 설정에서만 켠다.
   api:

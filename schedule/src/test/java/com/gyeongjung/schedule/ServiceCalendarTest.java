@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.gyeongjung.shared.AppTimeZone;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +41,20 @@ class ServiceCalendarTest {
 
         // then
         assertThat(serviceDate).isEqualTo(MONDAY);
+    }
+
+    @Test
+    void 운행일의_초도_새벽_4시에_다시_센다() {
+        // given
+        LocalTime four = LocalTime.of(4, 0);
+
+        // when
+        int lastSecond = ServiceCalendar.secondsOfServiceDay(four.minusSeconds(1));
+        int firstSecond = ServiceCalendar.secondsOfServiceDay(four);
+
+        // then
+        assertThat(lastSecond).isEqualTo(28 * 3600 - 1);
+        assertThat(firstSecond).isEqualTo(4 * 3600);
     }
 
     @Test

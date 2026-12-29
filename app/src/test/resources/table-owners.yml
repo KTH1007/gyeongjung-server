@@ -5,3 +5,4 @@ event_publication: framework
 station: station
 holiday: schedule
 schedule_batch: schedule
+timetable: schedule

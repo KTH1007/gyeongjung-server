@@ -4,11 +4,13 @@ import com.gyeongjung.shared.AppTimeZone;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 
 public final class ServiceCalendar {
 
     // 막차는 자정을 넘겨 도착하지만 시간표에서는 전날 열차다. 운행이 없는 새벽 4시에 날짜를 바꾼다.
     private static final int DAY_START_HOUR = 4;
+    private static final int SECONDS_PER_DAY = 86_400;
 
     private final Holidays holidays;
 
@@ -18,6 +20,14 @@ public final class ServiceCalendar {
 
     public LocalDate serviceDate(Instant time) {
         return AppTimeZone.inKst(time).minusHours(DAY_START_HOUR).toLocalDate();
+    }
+
+    // 00:17은 전날 운행일의 24:17이다.
+    public static int secondsOfServiceDay(LocalTime time) {
+        if (time.getHour() < DAY_START_HOUR) {
+            return time.toSecondOfDay() + SECONDS_PER_DAY;
+        }
+        return time.toSecondOfDay();
     }
 
     public TimetableKind kindOf(LocalDate serviceDate) {
