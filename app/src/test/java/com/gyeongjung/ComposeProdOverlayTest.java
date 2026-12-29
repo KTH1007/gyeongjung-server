@@ -421,7 +421,7 @@ class ComposeProdOverlayTest {
         // then
         assertThat(passed)
                 .contains("APP_ROLE", "DB_URL")
-                .doesNotContain("SEOUL_KEY", "HOLIDAY_KEY", "DISCORD_WEBHOOK_URL");
+                .doesNotContain("SEOUL_KEY", "HOLIDAY_KEY", "KRIC_KEY", "DISCORD_WEBHOOK_URL");
     }
 
     // .env에 키가 있어도 여기서 넘기지 않으면 worker가 뜨지 못한다.
@@ -431,7 +431,7 @@ class ComposeProdOverlayTest {
         Map<String, Object> worker = services(effectiveProdConfig("")).get("worker");
 
         // when & then
-        assertThat(environmentKeys(worker)).contains("SEOUL_KEY", "HOLIDAY_KEY");
+        assertThat(environmentKeys(worker)).contains("SEOUL_KEY", "HOLIDAY_KEY", "KRIC_KEY");
     }
 
     // 롤링 교체(ops/rolling.sh)는 compose에 적힌 헬스체크만 읽고, 이미지의 HEALTHCHECK는 보지 못한다.

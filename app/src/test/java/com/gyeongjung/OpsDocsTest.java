@@ -35,7 +35,8 @@ class OpsDocsTest {
                         "DISCORD_WEBHOOK_URL",
                         "CLOUDFLARE_CREDENTIALS_FILE",
                         "SEOUL_KEY",
-                        "HOLIDAY_KEY");
+                        "HOLIDAY_KEY",
+                        "KRIC_KEY");
         assertThat(missing).as("교체 절차가 없는 시크릿").isEmpty();
     }
 

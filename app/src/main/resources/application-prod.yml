@@ -11,5 +11,9 @@ holiday:
   batch:
     enabled: true   # 서버 .env의 HOLIDAY_KEY가 있어야 worker가 뜬다
 
+timetable:
+  batch:
+    enabled: true   # 서버 .env의 KRIC_KEY가 있어야 worker가 뜬다
+
 ops:
   environment: prod
