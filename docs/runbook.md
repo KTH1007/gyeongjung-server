@@ -164,6 +164,17 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
 - **먼저 볼 것**: 본문 끝의 원인. `403`이면 키가 틀렸거나 만료됐고, `timed out`이면 API가 느린 것이고, `결과 코드 N`이면 API가 오류를 준 것이다.
 - **조치**: 키 문제면 `docs/deploy.md`의 "특일 API 키". 그 밖에는 다음 날을 기다린다. 며칠 이어지면 가까운 공휴일이 들어 있는지 보고, 없으면 아래처럼 손으로 넣는다.
 
+### 디스코드 메시지 `[환경] WARN 시간표 N건 중 M건 갱신 실패` (#130)
+- **의미**: 한 달에 한 번 받는 열차 시간표 중 M건(역 하나의 평일표나 휴일표가 1건)을 KRIC에서 받지 못했다. 나머지는 저장했고, 실패한 역은 이전 시간표를 그대로 쓴다. 하루 뒤 실패한 것만 다시 받고, 그때도 실패하면 다시 알린다.
+- **먼저 볼 것**: 본문 끝의 첫 실패. `timetable:WEEKDAY:K123`은 구리역(K123)의 평일표, `HOLIDAY`는 휴일표다. 나머지는 worker 로그의 `시간표 갱신 실패`에서 본다.
+  - 거의 다 실패했으면 키나 KRIC 전체의 문제다. `결과 코드 N`이면 KRIC이 오류를 준 것이고, `timed out`이면 느린 것이다.
+  - 몇 건만 `결과 코드 03`이면 KRIC에 그 역의 표가 없는 것이다.
+- **조치**: 키 문제면 `docs/deploy.md`의 "KRIC API 키". 그 밖에는 다음 날을 기다린다. 같은 역의 `03`이 며칠 이어지면 배치에서 그 표를 빼는 이슈를 만든다.
+- **한 번도 받지 못한 역**: 이전 시간표가 없어 그 역의 지연을 판단할 수 없다. 아래로 저장된 표의 수를 본다. 모두 받았으면 `WEEKDAY`와 `HOLIDAY`가 57씩이다.
+  ```
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "select kind, count(distinct station_code) stations, count(*) stops from timetable group by kind;"
+  ```
+
 ### 임시공휴일을 손으로 넣는다 (#129)
 특일 API에 늦게 올라온 임시공휴일은 빠질 수 있고, 그러면 그날 열차를 평일 시간표와 비교한다. 날짜와 이름을 바꿔 서버에서 실행한다. 재시작 없이 반영된다.
 ```
@@ -263,6 +274,7 @@ worker의 디스코드 전송은 재시도하지 않고, 실패하면 worker 로
   ```
   - 그 로그에 `SeoulApiProperties failed`와 `Property: seoul.api.key`(`Value: ""`)가 있으면 운영 설정이 실시간 소스를 켰는데 서버 `.env`의 `SEOUL_KEY`가 없거나 비었다. 롤백으로 지금은 이전 버전이 돌고 있으니, 키를 넣고(`docs/deploy.md`의 "서울 API 키") **실패한 커밋**을 `tag`에 넣어 다시 배포한다. `Reason`은 언어 설정에 따라 달라서(로컬은 "공백일 수 없습니다") 속성 이름으로 찾는다. 키 값은 비었을 때만 실패하므로 로그에 실제 키가 나오지 않는다.
   - `HolidayApiProperties failed`와 `Property: holiday.api.key`가 있으면 같은 이유로 `HOLIDAY_KEY`가 없는 것이다. `docs/deploy.md`의 "특일 API 키"대로 넣고 같은 방법으로 다시 배포한다.
+  - `KricApiProperties failed`와 `Property: kric.api.key`가 있으면 `KRIC_KEY`가 없는 것이다. `docs/deploy.md`의 "KRIC API 키"대로 한다.
 - **"nginx가 unhealthy다" 또는 "nginx가 시간 안에 healthy가 되지 않았다"**: 새 설정으로 nginx가 뜨지 못했다(#61부터 배포가 기다린다). 롤백으로 이전 설정의 nginx가 다시 떠 있어서 `docker compose logs nginx`에는 실패한 컨테이너의 로그가 없다. 배포가 롤백 전에 실패한 nginx의 마지막 50줄을 남기므로 **배포 워크플로 로그의 "nginx 로그(마지막 50줄)"** 아래에서 `emerg`를 찾고, 서버 `.env` 값(`AOP_VERIFY` 등)과 인증서 볼륨처럼 CI가 못 보는 것부터 본다.
 - **"스모크" 아래에 `FAIL` 줄이 있다**: worker는 시작했는데 스모크의 검사 하나가 실패한 것이다(예: Prometheus 타깃). 이 경우 앱 로그에는 `APPLICATION FAILED`가 없다. 배포 워크플로 로그의 `스모크 (n/m)` 아래 `FAIL` 줄과 `ops/smoke.sh`를 본다.
   - `FAIL 수집을 한 번도 하지 않았다`: 새 worker가 운행 시간인데 서울을 부르지 않았다. 다른 worker가 수집 잠금을 쥐고 있거나(`다른 worker가 수집 잠금을 쥐고 있어 대기한다`) 폴링이 시작되지 않은 것이다.
