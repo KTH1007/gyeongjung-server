@@ -448,17 +448,18 @@ worker가 실시간 소스(`seoul.source=live`, 운영 설정)일 때만 읽는�
    - 운행 시간 밖에는 서울을 부르지 않아서 아무 줄도 나오지 않는다.
 
 ### 특일 API 키 (`HOLIDAY_KEY`)
-worker가 공휴일을 받을 때 쓴다(`holiday.batch.enabled=true`, 운영 설정). 키가 없거나 비면 worker가 뜨지 못한다(`docs/runbook.md`의 "종료 코드 20의 원인 찾기"). **이 배치가 처음 들어가는 배포 전에 서버 `.env`에 넣는다.** 그때는 2번까지만 하고 배포한 뒤 worker 로그에서 4번의 문구를 찾는다. 아래 전체는 키를 바꿀 때의 순서다.
+worker가 공휴일을 받을 때 쓴다(`holiday.batch.enabled=true`, 운영 설정). 키가 없거나 비면 worker가 뜨지 못한다(`docs/runbook.md`의 "종료 코드 20의 원인 찾기"). **이 배치가 처음 들어가는 배포 전에 서버 `.env`에 넣는다.** 그때는 2번까지만 하고, 배포한 뒤 4번의 로그 명령을 `--since "$since"` 없이 실행한다. 새로 만든 컨테이너라 이전 로그가 섞이지 않는다. 아래 전체는 키를 바꿀 때의 순서다.
 1. 공공데이터포털(data.go.kr)의 활용신청 현황에서 "한국천문연구원_특일 정보"의 인증키(Decoding)를 확인하거나 다시 받는다.
 2. `.env`의 `HOLIDAY_KEY`를 새 값으로 고친다(위 "`.env`에 값을 넣는 방법").
 3. 위 "서울 API 키"의 3번 명령으로 worker를 다시 만든다.
 4. 확인: worker가 `healthy`여도 키가 통하는지는 알 수 없다. 공휴일은 마지막 성공에서 7일이 지나야 다시 받아서, 바로 확인하려면 기록을 지우고 worker를 다시 시작한다. 지워도 저장된 공휴일은 남는다.
    ```
    sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "delete from schedule_batch where name = 'holiday';"
+   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
    sudo -H -u gyeongjung-deploy docker compose -p gyeongjung restart worker
-   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung logs -f --tail 0 worker | grep --line-buffered 공휴일
+   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung logs -f --since "$since" worker | grep --line-buffered 공휴일
    ```
-   마지막 명령은 재시작한 뒤의 로그만 기다린다. worker가 뜬 뒤 `공휴일 N건을 받아 저장했다`가 나오면 키가 통한 것이고, `공휴일 갱신 실패`가 나오면 이어지는 예외를 전체 로그에서 본다. 나오면 Ctrl+C로 멈춘다.
+   마지막 명령은 재시작 직전부터의 로그를 보여 주고 새 로그를 기다린다. `공휴일 N건을 받아 저장했다`가 나오면 키가 통한 것이고, `공휴일 갱신 실패`가 나오면 이어지는 예외를 전체 로그에서 본다. 나오면 Ctrl+C로 멈춘다.
 
 ### 그 밖의 시크릿
 - **클라이언트 인증서 개인 키(AOP)**: `docs/runbook.md`의 "클라이언트 인증서(Authenticated Origin Pulls)를 켜고 관리한다"의 "교체". 서버에는 개인 키가 없다.
