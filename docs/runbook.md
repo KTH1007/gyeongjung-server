@@ -176,7 +176,7 @@ select holiday_date, name, manual from holiday where holiday_date = '$DAY';
 SQL
 ```
 - `manual`이 `1`인 줄이 나오면 들어간 것이다. 배치는 이 행을 고치거나 지우지 않는다.
-- 취소된 공휴일은 배치가 지우지 않는다. `delete from holiday where holiday_date = '날짜'`로 지운다.
+- 취소된 공휴일은 배치가 지우지 않는다. `delete from holiday where holiday_date = '날짜'`로 지운다. 특일 API가 그 날짜를 계속 주면 다음 갱신(최대 7일 뒤)에 다시 들어오므로, 그 뒤에 한 번 더 확인한다.
 
 ### UptimeRobot 메일 `경중 수집 지연` Down (#69)
 - **의미**: 서버 밖에서 5분마다 공개 주소의 열차 조회를 불러 본 결과, 응답에 `"status":"DELAYED"`가 있다(운행 시간에 마지막 수집 후 5분 넘게 지남). 디스코드와 상관없이 메일로 온다.
