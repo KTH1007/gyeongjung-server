@@ -17,7 +17,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 class KricTimetableClient implements TimetableSource {
 
-    // KR은 코레일, K4는 경의중앙선이다.
+    // 경의중앙선(K4, 코레일 KR) 시간표만 받으므로 노선을 고정한다.
     private static final String PATH =
             "/openapi/trainUseInfo/subwayTimetable"
                     + "?serviceKey={key}&format=json&railOprIsttCd=KR&lnCd=K4"

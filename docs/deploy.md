@@ -479,7 +479,6 @@ worker가 열차 시간표를 받을 때 쓴다(`timetable.batch.enabled=true`, 
 - **클라이언트 인증서 개인 키(AOP)**: `docs/runbook.md`의 "클라이언트 인증서(Authenticated Origin Pulls)를 켜고 관리한다"의 "교체". 서버에는 개인 키가 없다.
 - **배포 SSH 키와 GitHub 비밀(`DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`)**: 위 "키 교체와 해지".
 - **배포 결과 알림 웹훅(GitHub 비밀 `DEPLOY_DISCORD_WEBHOOK_URL`)**: 디스코드에서 새 웹훅을 만들고, GitHub 비밀을 새 주소로 바꾸고, 손으로 배포해 알림이 오는지 본 뒤 옛 웹훅을 지운다. 유출이 의심되면 디스코드에서 먼저 지운다(그동안 배포 알림만 오지 않고 배포는 된다).
-- **KRIC API 키**: 시간표 배치(계획 2)가 연결되기 전이라 서버에 없다. 연결할 때 `.env`와 `.env.example`에 추가하고 이 절에 교체 순서를 더한다(`OpsDocsTest`가 `.env.example`의 시크릿 이름이 이 절에 없으면 실패한다).
 - **계정**(GitHub, Cloudflare, 오라클, Discord, 도메인 업체): 비밀번호와 2단계 인증은 각 업체 화면에서 바꾼다.
 
 ## 비용 관리 (#40)

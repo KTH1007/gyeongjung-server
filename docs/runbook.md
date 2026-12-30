@@ -169,7 +169,9 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
 - **먼저 볼 것**: 본문 끝의 첫 실패. `timetable:WEEKDAY:K123`은 구리역(K123)의 평일표, `HOLIDAY`는 휴일표다. 나머지는 worker 로그의 `시간표 갱신 실패`에서 본다.
   - 거의 다 실패했으면 키나 KRIC 전체의 문제다. `결과 코드 N`이면 KRIC이 오류를 준 것이고, `timed out`이면 느린 것이다.
   - 몇 건만 `결과 코드 03`이면 KRIC에 그 역의 표가 없는 것이다.
-- **조치**: 키 문제면 `docs/deploy.md`의 "KRIC API 키". 그 밖에는 다음 날을 기다린다. 같은 역의 `03`이 며칠 이어지면 배치에서 그 표를 빼는 이슈를 만든다.
+  - 예외에 `SQL`이나 `JDBC`가 있으면 KRIC에서는 받았는데 DB에 저장하지 못한 것이다.
+- **제목이 `시간표 기한 확인 실패`이면**: 마지막 성공 시각을 DB에서 읽지 못해 아무것도 받지 않은 것이다. MySQL이 정상인지 본다.
+- **조치**: 키 문제면 `docs/deploy.md`의 "KRIC API 키". 저장 실패면 다시 받아도 같은 오류가 날 수 있으니 worker 로그의 예외를 보고 원인을 고친다. 그 밖에는 다음 날을 기다린다. 같은 역의 `03`이 며칠 이어지면 배치에서 그 표를 빼는 이슈를 만든다.
 - **한 번도 받지 못한 역**: 이전 시간표가 없어 그 역의 지연을 판단할 수 없다. 아래로 저장된 표의 수를 본다. 모두 받았으면 `WEEKDAY`와 `HOLIDAY`가 57씩이다.
   ```
   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "select kind, count(distinct station_code) stations, count(*) stops from timetable group by kind;"
