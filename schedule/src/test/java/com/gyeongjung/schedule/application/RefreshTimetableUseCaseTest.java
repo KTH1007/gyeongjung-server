@@ -106,6 +106,20 @@ class RefreshTimetableUseCaseTest {
         assertThat(alerts).isEmpty();
     }
 
+    @Test
+    void 성공_기록을_읽지_못하면_받지_않고_한_번만_알린다() {
+        // given
+        history.failToRead();
+
+        // when
+        useCase().refreshIfDue();
+
+        // then
+        assertThat(requested).isEmpty();
+        assertThat(alerts).hasSize(1);
+        assertThat(alerts.getFirst().detail()).contains("DB 연결 실패");
+    }
+
     private RefreshTimetableUseCase useCase() {
         return useCase((kind, stationCode) -> ROWS);
     }
@@ -141,9 +155,17 @@ class RefreshTimetableUseCaseTest {
     private static final class FakeHistory implements BatchHistory {
 
         private final Map<String, Instant> successes = new HashMap<>();
+        private boolean unreadable;
+
+        void failToRead() {
+            unreadable = true;
+        }
 
         @Override
         public Optional<Instant> lastSuccess(String batch) {
+            if (unreadable) {
+                throw new IllegalStateException("DB 연결 실패");
+            }
             return Optional.ofNullable(successes.get(batch));
         }
 

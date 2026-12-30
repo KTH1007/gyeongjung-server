@@ -35,7 +35,22 @@ public class RefreshTimetableUseCase {
     private final Duration interval;
 
     public void refreshIfDue() {
-        List<Target> targets = dueTargets();
+        List<Target> targets;
+        try {
+            targets = dueTargets();
+        } catch (RuntimeException e) {
+            log.error("시간표 기한 확인 실패", e);
+            notifier.notify(
+                    new OpsAlert(
+                            Severity.WARN,
+                            "시간표 기한 확인 실패",
+                            "저장된 시간표를 그대로 쓰고 다음 확인 때 다시 시도함. " + e.getMessage()));
+            return;
+        }
+        refreshAll(targets);
+    }
+
+    private void refreshAll(List<Target> targets) {
         List<String> failures = new ArrayList<>();
         for (Target target : targets) {
             try {
