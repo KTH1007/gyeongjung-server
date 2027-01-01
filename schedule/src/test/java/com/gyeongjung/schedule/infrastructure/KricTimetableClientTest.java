@@ -36,6 +36,7 @@ class KricTimetableClientTest {
     private static final String ENCODED_KEY = "%242a%2410%24ab%2Fc%2Bd.e";
     private static final String GURI = "K123";
     private static final String MUNSAN = "K335";
+    private static final String GEUMNEUNG = "K330";
 
     @RegisterExtension
     static WireMockExtension api =
@@ -82,6 +83,52 @@ class KricTimetableClientTest {
                         new TimetableRow("2201", stop(null, at(5, 7, 0))),
                         new TimetableRow("2202", stop(at(6, 46, 30), null)),
                         new TimetableRow("5158", stop(at(24, 4, 30), null)));
+    }
+
+    // 실제 금릉 평일 응답에서 2201이 05:20과 05:38로 두 번 왔다.
+    @Test
+    void 같은_열차가_다른_시각으로_두_번_오면_그_열차만_뺀다() throws IOException {
+        // given
+        api.stubFor(get(anyUrl()).willReturn(json(saved("K330-8.json"))));
+
+        // when
+        List<TimetableRow> rows = client().fetch(TimetableKind.WEEKDAY, GEUMNEUNG);
+
+        // then
+        assertThat(rows)
+                .containsExactly(new TimetableRow("5011", stop(at(5, 24, 0), at(5, 24, 30))));
+    }
+
+    @Test
+    void 똑같은_행이_두_번_오면_하나만_남긴다() throws IOException {
+        // given
+        String repeated =
+                new String(saved("K330-8.json"), StandardCharsets.UTF_8)
+                        .replace("053800", "052000")
+                        .replace("053830", "052030");
+        api.stubFor(get(anyUrl()).willReturn(json(repeated.getBytes(StandardCharsets.UTF_8))));
+
+        // when
+        List<TimetableRow> rows = client().fetch(TimetableKind.WEEKDAY, GEUMNEUNG);
+
+        // then
+        assertThat(rows)
+                .containsExactly(
+                        new TimetableRow("2201", stop(at(5, 20, 0), at(5, 20, 30))),
+                        new TimetableRow("5011", stop(at(5, 24, 0), at(5, 24, 30))));
+    }
+
+    // 빈 목록을 돌려주면 저장된 시간표가 지워진다.
+    @Test
+    void 빼고_남은_열차가_없으면_실패다() throws IOException {
+        // given
+        String onlyRepeated =
+                new String(saved("K330-8.json"), StandardCharsets.UTF_8).replace("K5011", "K2201");
+        api.stubFor(get(anyUrl()).willReturn(json(onlyRepeated.getBytes(StandardCharsets.UTF_8))));
+
+        // when, then
+        assertThatThrownBy(() -> client().fetch(TimetableKind.WEEKDAY, GEUMNEUNG))
+                .hasMessageContaining("K330");
     }
 
     @ParameterizedTest
