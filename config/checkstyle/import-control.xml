@@ -7,11 +7,12 @@
 
     <!-- 루트 패키지(app)는 local-only라서 하위 모듈로 번지지 않는다. 각 모듈의 공개 API(루트 패키지 클래스)만 쓴다 -->
     <allow pkg="com.gyeongjung.shared" local-only="true"/>
-    <disallow pkg="com\.gyeongjung\.(ops|station|schedule|collector|status)\.[a-z].*" regex="true" local-only="true"/>
+    <disallow pkg="com\.gyeongjung\.(ops|station|schedule|collector|passage|status)\.[a-z].*" regex="true" local-only="true"/>
     <allow pkg="com.gyeongjung.ops" local-only="true"/>
     <allow pkg="com.gyeongjung.station" local-only="true"/>
     <allow pkg="com.gyeongjung.schedule" local-only="true"/>
     <allow pkg="com.gyeongjung.collector" local-only="true"/>
+    <allow pkg="com.gyeongjung.passage" local-only="true"/>
     <allow pkg="com.gyeongjung.status" local-only="true"/>
 
     <subpackage name="shared">
@@ -42,6 +43,16 @@
         <allow pkg="com.gyeongjung.shared"/>
         <disallow pkg="com\.gyeongjung\.ops\.[a-z].*" regex="true"/>
         <allow pkg="com.gyeongjung.ops"/>
+    </subpackage>
+
+    <subpackage name="passage">
+        <allow pkg="com.gyeongjung.passage"/>
+        <allow pkg="com.gyeongjung.shared"/>
+        <disallow pkg="com\.gyeongjung\.(ops|station|schedule|collector)\.[a-z].*" regex="true"/>
+        <allow pkg="com.gyeongjung.ops"/>
+        <allow pkg="com.gyeongjung.station"/>
+        <allow pkg="com.gyeongjung.schedule"/>
+        <allow pkg="com.gyeongjung.collector"/>
     </subpackage>
 
     <subpackage name="status">

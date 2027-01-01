@@ -66,8 +66,9 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
 - 수집한 지 30일이 되기 전(2027-01-17까지)에는 3이 실제보다 높게 나온다.
 
 ## 데이터 보관
-- `raw_position_event`는 지우지 않는다. 지난 위치는 서울 API에서 다시 받을 수 없다. 5일치 60,895행이 12.5MB(데이터 5.5MB, 인덱스 7.0MB)라 1년에 약 1GB로 추정한다.
-- 다시 정할 때: 이 테이블이 5GB를 넘거나 `disk-low` 알림이 왔는데 이미지 정리로 풀리지 않을 때.
+- `raw_position_event`는 5년치를 보관한다. 지우는 작업은 아직 없고, 첫 데이터가 5년이 되는 2031년 12월 전에 만든다. 지난 위치는 서울 API에서 다시 받을 수 없다. 5일치 60,895행이 12.5MB(데이터 5.5MB, 인덱스 7.0MB)라 1년에 약 1GB로 추정한다.
+- `passage`(역 통과 기록)도 5년치를 보관한다. 원본 2주치 178,132행이 통과 110,352행, 14.0MB가 되어 1년에 약 0.4GB로 추정한다.
+- 다시 정할 때: `raw_position_event`가 5GB를 넘거나 `disk-low` 알림이 왔는데 이미지 정리로 풀리지 않을 때.
 - 하루에 여러 번 도는 조회는 만들기 전에 `EXPLAIN`을 본다. `docs/analysis`의 조회는 테이블 전체를 읽으므로 가끔 손으로만 돌린다.
 
 ## 알림별 대응
@@ -175,6 +176,18 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
 - **한 번도 받지 못한 역**: 이전 시간표가 없어 그 역의 지연을 판단할 수 없다. 아래로 저장된 표의 수를 본다. 모두 받았으면 `WEEKDAY`와 `HOLIDAY`가 57씩이다.
   ```
   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "select kind, count(distinct station_code) stations, count(*) stops from timetable group by kind;"
+  ```
+
+### 디스코드 메시지 `[환경] WARN 통과 기록 실패` (#132)
+- **의미**: 저장한 위치를 역 통과 기록(`passage`)으로 바꾸지 못했다. 위치 수집은 계속되므로 데이터를 잃지 않는다. 새 위치가 저장될 때마다 밀린 것까지 다시 하고, 이어서 실패하는 동안 더 알리지 않는다. 다시 되면 `INFO 통과 기록 복구`가 온다.
+- **먼저 볼 것**: 복구 알림이 왔는지. 몇 분이 지나도 안 왔으면 본문 끝의 원인과 worker 로그의 `통과 기록 실패`, 그리고 아래로 얼마나 밀렸는지 본다. `behind`가 0에 가까우면 따라잡은 것이다.
+  ```
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "select (select max(id) from raw_position_event) - last_event_id as behind, updated_at from passage_progress;"
+  ```
+- **조치**: DB 연결 문제면 위 "MySQL 멈춤"을 따른다. 같은 SQL 오류가 이어지면 다시 해도 실패하므로 원인을 고쳐 배포한다. 밀린 것은 고친 뒤 저절로 채워진다.
+- **로그에 `역 표에 없는 역이라 통과로 기록하지 않았다`가 있으면**: `station` 표에 그 역을 넣어 배포한 뒤, 아래로 진행 번호를 지우면 다음 수집 때 처음부터 다시 기록한다. 이미 있는 통과는 바뀌지 않는다. 몇 초 뒤 바로 위 명령을 다시 실행해서, 아무 줄도 없거나 `behind`가 크면 된 것이다. 0에 가까우면 그때 기록 중이던 것이 번호를 되살린 것이니 다시 지운다.
+  ```
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "delete from passage_progress;"
   ```
 
 ### 임시공휴일을 손으로 넣는다 (#129)
