@@ -86,6 +86,10 @@ collector:
     # app 모듈 시험은 build.gradle.kts에서 끈다. 저절로 돌면 시험끼리 함께 쓰는 DB와 잠금에 끼어든다.
     enabled: true
 
+passage:
+  recording:
+    enabled: true   # app 모듈 시험은 폴링과 같은 이유로 build.gradle.kts에서 끈다.
+
 ops:
   environment: dev   # 운영 알림 제목 접두어. application-prod.yml이 prod로 덮어쓴다.
   discord:

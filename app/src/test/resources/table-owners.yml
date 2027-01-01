@@ -6,3 +6,5 @@ station: station
 holiday: schedule
 schedule_batch: schedule
 timetable: schedule
+passage: passage
+passage_progress: passage

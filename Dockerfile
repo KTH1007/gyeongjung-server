@@ -11,6 +11,7 @@ COPY shared shared
 COPY station station
 COPY schedule schedule
 COPY collector collector
+COPY passage passage
 COPY status status
 COPY ops ops
 RUN --mount=type=cache,target=/root/.gradle \

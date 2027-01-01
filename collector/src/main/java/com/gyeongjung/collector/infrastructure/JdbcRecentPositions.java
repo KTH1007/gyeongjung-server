@@ -42,7 +42,7 @@ class JdbcRecentPositions implements RecentPositions {
         return Optional.ofNullable(last).map(at -> at.toInstant(ZoneOffset.UTC));
     }
 
-    private static PositionEvent toEvent(ResultSet row) throws SQLException {
+    static PositionEvent toEvent(ResultSet row) throws SQLException {
         return new PositionEvent(
                 row.getString("train_no"),
                 row.getString("station_id"),
