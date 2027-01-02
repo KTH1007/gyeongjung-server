@@ -215,14 +215,16 @@ sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'M
 start transaction;
 update passage set scheduled_at = null where service_date = '$DAY';
 update passage_progress
-set last_event_id = (
-    select min(id) - 1 from raw_position_event where received_at >= '$DAY' - interval 5 hour);
+set last_event_id = least(last_event_id, (
+    select min(id) - 1 from raw_position_event where received_at >= '$DAY' - interval 5 hour));
 commit;
 SQL
 sudo -H -u gyeongjung-deploy docker compose -p gyeongjung start worker
 ```
 - 운행일은 KST 04:00에 시작한다. DB는 UTC라서 전날 19:00, 곧 그날 0시에서 5시간을 뺀 때부터 다시 기록한다.
 - 그날과 그 뒤를 다시 기록한다. 그 뒤 날짜는 비어 있던 예정 시각만 지금 시간표로 채워지고, 진입과 도착 시각은 어느 날도 바뀌지 않는다.
+- 번호를 앞으로 옮기지 않는다(`least`). 아직 밀려 있을 때 앞으로 옮기면 그 사이의 통과가 빠진다.
+- #133보다 옛 버전으로 되돌린 적이 있으면 그동안의 통과는 예정 시각이 비어 있다. 다시 배포한 뒤, 되돌린 기간의 첫날을 `DAY`로 실행한다. #133의 첫 배포가 되돌아갔으면 수집을 시작한 `2026-12-18`로 한다.
 - worker를 멈춘 동안은 수집도 멈추므로 이어서 실행한다. 켠 채로 하면 기록 중이던 것이 번호를 되살릴 수 있다.
 - **확인**: 위 "통과 기록 실패"의 `behind`가 0에 가까워진 뒤 아래를 본다. 보통 5% 안팎이 비어 있다. 일산행(71xx), 임진강 셔틀(26xx), 시발역은 판정하지 않아서다. 훨씬 많으면 그날 쓸 시간표가 없는 것이다.
   ```
