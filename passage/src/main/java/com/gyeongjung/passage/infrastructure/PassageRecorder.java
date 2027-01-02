@@ -81,7 +81,8 @@ class PassageRecorder implements SmartLifecycle {
     }
 
     private void reportRecovery() {
-        if (failing) {
+        // 꺼지는 중이면 밀린 것을 남긴 채 끝났을 수 있다.
+        if (failing && running) {
             failing = false;
             notifier.notify(new OpsAlert(Severity.INFO, "통과 기록 복구", "밀린 통과까지 모두 기록함"));
         }
