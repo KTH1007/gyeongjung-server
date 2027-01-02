@@ -4,15 +4,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.gyeongjung.collector.PositionCollected;
+import com.gyeongjung.ops.OpsAlert;
+import com.gyeongjung.ops.OpsNotifier;
 import com.gyeongjung.shared.MySqlContainerSupport;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.transaction.support.TransactionOperations;
@@ -29,6 +34,7 @@ class PassageRecordingIT extends MySqlContainerSupport {
     @Autowired JdbcTemplate jdbcTemplate;
     @Autowired TransactionOperations transactions;
     @Autowired ApplicationEventPublisher events;
+    @Autowired List<OpsAlert> alerts;
 
     @AfterEach
     void clean() {
@@ -55,10 +61,11 @@ class PassageRecordingIT extends MySqlContainerSupport {
                 "alter table passage add constraint reject_passage check (train_no = '')");
         try {
             collect("5062");
-            await().during(Duration.ofMillis(500)).until(() -> count("passage") == 0);
+            await().until(() -> alertTitles().contains("통과 기록 실패"));
         } finally {
             jdbcTemplate.execute("alter table passage drop constraint reject_passage");
         }
+        assertThat(count("passage")).isZero();
         assertThat(count("raw_position_event")).isEqualTo(1);
         assertThat(count("event_publication")).isZero();
 
@@ -86,7 +93,26 @@ class PassageRecordingIT extends MySqlContainerSupport {
         });
     }
 
+    private List<String> alertTitles() {
+        return alerts.stream().map(OpsAlert::title).toList();
+    }
+
     private int count(String table) {
         return jdbcTemplate.queryForObject("select count(*) from " + table, Integer.class);
+    }
+
+    @TestConfiguration
+    static class AlertConfig {
+
+        @Bean
+        List<OpsAlert> alerts() {
+            return new CopyOnWriteArrayList<>();
+        }
+
+        @Bean
+        @Primary
+        OpsNotifier recordingNotifier(List<OpsAlert> alerts) {
+            return alerts::add;
+        }
     }
 }

@@ -179,15 +179,17 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
   ```
 
 ### 디스코드 메시지 `[환경] WARN 통과 기록 실패` (#132)
-- **의미**: 저장한 위치를 역 통과 기록(`passage`)으로 바꾸지 못했다. 위치 수집은 계속되므로 데이터를 잃지 않는다. 새 위치가 저장될 때마다 밀린 것까지 다시 하고, 이어서 실패하는 동안 더 알리지 않는다. 다시 되면 `INFO 통과 기록 복구`가 온다.
+- **의미**: 저장한 위치를 역 통과 기록(`passage`)으로 바꾸지 못했다. 위치 수집은 계속되므로 데이터를 잃지 않는다. 새 위치가 저장될 때마다 밀린 것까지 다시 하고, 이어서 실패하는 동안 더 알리지 않는다. 다시 되면 `INFO 통과 기록 복구`가 온다. 실패한 채로 worker가 다시 켜지면 복구 알림은 오지 않는다.
 - **먼저 볼 것**: 복구 알림이 왔는지. 몇 분이 지나도 안 왔으면 본문 끝의 원인과 worker 로그의 `통과 기록 실패`, 그리고 아래로 얼마나 밀렸는지 본다. `behind`가 0에 가까우면 따라잡은 것이다.
   ```
   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "select (select max(id) from raw_position_event) - last_event_id as behind, updated_at from passage_progress;"
   ```
 - **조치**: DB 연결 문제면 위 "MySQL 멈춤"을 따른다. 같은 SQL 오류가 이어지면 다시 해도 실패하므로 원인을 고쳐 배포한다. 밀린 것은 고친 뒤 저절로 채워진다.
-- **로그에 `역 표에 없는 역이라 통과로 기록하지 않았다`가 있으면**: `station` 표에 그 역을 넣어 배포한 뒤, 아래로 진행 번호를 지우면 다음 수집 때 처음부터 다시 기록한다. 이미 있는 통과는 바뀌지 않는다. 몇 초 뒤 바로 위 명령을 다시 실행해서, 아무 줄도 없거나 `behind`가 크면 된 것이다. 0에 가까우면 그때 기록 중이던 것이 번호를 되살린 것이니 다시 지운다.
+- **로그에 `역 표에 없는 역이라 통과로 기록하지 않았다`가 있으면**: `station` 표에 그 역을 넣어 배포한 뒤, worker를 멈추고 진행 번호를 지우고 다시 켠다. 켜지면서 처음부터 다시 기록하고, 이미 있는 통과는 바뀌지 않는다. 켠 채로 지우면 기록 중이던 것이 번호를 되살릴 수 있다. 멈춘 동안은 수집도 멈추므로 이어서 실행한다.
   ```
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung stop worker
   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "delete from passage_progress;"
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung start worker
   ```
 
 ### 임시공휴일을 손으로 넣는다 (#129)

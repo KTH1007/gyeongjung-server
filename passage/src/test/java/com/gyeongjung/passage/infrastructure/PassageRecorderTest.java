@@ -112,6 +112,29 @@ class PassageRecorderTest {
         assertThat(runs).hasValue(1);
     }
 
+    @Test
+    void 실패한_뒤_다시_하는_중에_꺼지면_복구를_알리지_않는다() {
+        // given
+        recorder =
+                recorder(() -> {
+                    if (runs.get() == 1) {
+                        throw new IllegalStateException("DB에 연결하지 못함");
+                    }
+                    // RecordPassagesUseCase처럼 중단되면 예외 없이 끝난다.
+                    awaitQuietly(new CountDownLatch(1));
+                });
+        recorder.start();
+        await().until(() -> alerts.size() == 1);
+        recorder.on(SIGNAL);
+        awaitRuns(2);
+
+        // when
+        recorder.stop();
+
+        // then
+        assertThat(alerts).extracting(OpsAlert::title).containsExactly("통과 기록 실패");
+    }
+
     private PassageRecorder recorder(Runnable recordNew) {
         return new PassageRecorder(
                 () -> {
