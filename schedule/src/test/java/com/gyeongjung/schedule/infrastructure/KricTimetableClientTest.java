@@ -2,14 +2,17 @@ package com.gyeongjung.schedule.infrastructure;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.github.tomakehurst.wiremock.client.MappingBuilder;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
@@ -37,6 +40,7 @@ class KricTimetableClientTest {
     private static final String GURI = "K123";
     private static final String MUNSAN = "K335";
     private static final String GEUMNEUNG = "K330";
+    private static final String BAENGMA = "K324";
 
     @RegisterExtension
     static WireMockExtension api =
@@ -150,6 +154,71 @@ class KricTimetableClientTest {
                                         + dayCode)));
     }
 
+    // 실시간 위치의 7101은 KRIC의 K7102다. 경의중앙선의 다른 열차는 번호가 같다.
+    @Test
+    void 백마는_서해선_시간표도_받아_홀짝을_바꾼_번호로_함께_준다() throws IOException {
+        // given
+        api.stubFor(line("K4", "K324").willReturn(json(saved("K123-8.json"))));
+        api.stubFor(line("WS", "S09").willReturn(json(saved("S09-8.json"))));
+
+        // when
+        List<TimetableRow> rows = client().fetch(TimetableKind.WEEKDAY, BAENGMA);
+
+        // then
+        assertThat(rows)
+                .containsExactly(
+                        new TimetableRow("5001", stop(at(5, 17, 0), at(5, 17, 30))),
+                        new TimetableRow("5005", stop(at(5, 59, 30), at(6, 0, 0))),
+                        new TimetableRow("7102", stop(at(5, 4, 30), at(5, 5, 0))),
+                        new TimetableRow("7161", stop(at(24, 20, 30), at(24, 21, 0))));
+    }
+
+    @Test
+    void 임진강_셔틀도_홀짝을_바꾼_번호로_준다() throws IOException {
+        // given
+        String shuttle =
+                new String(saved("K123-8.json"), StandardCharsets.UTF_8)
+                        .replace("K5001", "K2601")
+                        .replace("K5005", "K2604");
+        api.stubFor(get(anyUrl()).willReturn(json(shuttle.getBytes(StandardCharsets.UTF_8))));
+
+        // when
+        List<TimetableRow> rows = client().fetch(TimetableKind.WEEKDAY, MUNSAN);
+
+        // then
+        assertThat(rows).extracting(TimetableRow::trainNo).containsExactly("2602", "2603");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"K323, S10", "K324, S09", "K325, S08", "K326, S07"})
+    void 일산행이_서는_네_역만_서해선_시간표도_받는다(String station, String seohaeStation) throws IOException {
+        // given
+        api.stubFor(get(anyUrl()).willReturn(json(saved("K123-8.json"))));
+
+        // when
+        client().fetch(TimetableKind.WEEKDAY, station);
+        client().fetch(TimetableKind.WEEKDAY, GURI);
+
+        // then
+        api.verify(3, getRequestedFor(anyUrl()));
+        api.verify(1, getRequestedFor(anyUrl()).withQueryParam("stinCd", equalTo(seohaeStation)));
+    }
+
+    // 한쪽만 돌려주면 그 역의 시간표를 바꿀 때 다른 노선의 시간표가 지워진다.
+    @ParameterizedTest
+    @CsvSource({"K4, K324, WS, S09", "WS, S09, K4, K324"})
+    void 한_노선을_받지_못하면_그_역은_실패다(
+            String goodLine, String goodStation, String badLine, String badStation)
+            throws IOException {
+        // given
+        api.stubFor(line(goodLine, goodStation).willReturn(json(saved("K123-8.json"))));
+        api.stubFor(line(badLine, badStation).willReturn(json(saved("no-data.json"))));
+
+        // when, then
+        assertThatThrownBy(() -> client().fetch(TimetableKind.WEEKDAY, BAENGMA))
+                .hasMessageContaining(badStation);
+    }
+
     @Test
     void 데이터가_없다는_응답은_실패다() throws IOException {
         // given
@@ -217,6 +286,12 @@ class KricTimetableClientTest {
                 aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER),
                 aResponse().withFault(Fault.MALFORMED_RESPONSE_CHUNK),
                 aResponse().withStatus(403));
+    }
+
+    private static MappingBuilder line(String line, String station) {
+        return get(urlPathEqualTo("/openapi/trainUseInfo/subwayTimetable"))
+                .withQueryParam("lnCd", equalTo(line))
+                .withQueryParam("stinCd", equalTo(station));
     }
 
     private static KricTimetableClient client() {

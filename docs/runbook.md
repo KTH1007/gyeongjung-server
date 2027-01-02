@@ -224,9 +224,19 @@ sudo -H -u gyeongjung-deploy docker compose -p gyeongjung start worker
 - 운행일은 KST 04:00에 시작한다. DB는 UTC라서 전날 19:00, 곧 그날 0시에서 5시간을 뺀 때부터 다시 기록한다.
 - 그날과 그 뒤를 다시 기록한다. 그 뒤 날짜는 비어 있던 예정 시각만 지금 시간표로 채워지고, 진입과 도착 시각은 어느 날도 바뀌지 않는다.
 - 번호를 앞으로 옮기지 않는다(`least`). 아직 밀려 있을 때 앞으로 옮기면 그 사이의 통과가 빠진다.
-- #133보다 옛 버전으로 되돌린 적이 있으면 그동안의 통과는 예정 시각이 비어 있다. 다시 배포한 뒤, 되돌린 기간의 첫날을 `DAY`로 실행한다. #133의 첫 배포가 되돌아갔으면 수집을 시작한 `2026-12-18`로 한다.
+- #133보다 옛 버전으로 되돌린 적이 있으면 그동안의 통과는 예정 시각이 비어 있다. 다시 배포한 뒤, 되돌린 기간의 첫 운행일(04:00 전에 되돌렸으면 전날)을 `DAY`로 실행한다. #133의 첫 배포가 되돌아갔으면 수집을 시작한 `2026-12-18`로 한다.
+- #142를 처음 배포한 뒤에는 아래 결과가 `14`가 되면 `DAY=2026-12-18`로 한 번 실행한다. 그 전에 지나간 일산행(71xx)과 임진강 셔틀(26xx)의 예정 시각이 채워진다. 받지 못한 표가 있으면 다음 날 다시 받으므로 그때까지 기다린다.
+  ```
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "select count(*) from schedule_batch where name like 'timetable:%' and right(name, 4) in ('K323', 'K324', 'K325', 'K326', 'K335', 'K336', 'K337');"
+  ```
+- #142의 첫 배포가 되돌아갔으면 다시 배포한 뒤 아래를 먼저 실행하고, 위의 `14`부터 이어서 한다. 옛 버전이 셔틀 시간표를 홀짝이 반대인 채로 받아 뒀을 수 있고, 그대로 두면 셔틀의 지연이 틀린 값으로 남는다.
+  ```
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung stop worker
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "start transaction; delete from timetable where train_no like '26%'; delete from schedule_batch where name like 'timetable:%' and right(name, 4) in ('K323', 'K324', 'K325', 'K326', 'K335', 'K336', 'K337'); update passage set scheduled_at = null where train_no like '26%'; commit;"
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung start worker
+  ```
 - worker를 멈춘 동안은 수집도 멈추므로 이어서 실행한다. 켠 채로 하면 기록 중이던 것이 번호를 되살릴 수 있다.
-- **확인**: 위 "통과 기록 실패"의 `behind`가 0에 가까워진 뒤 아래를 본다. 보통 5% 안팎이 비어 있다. 일산행(71xx), 임진강 셔틀(26xx), 시발역은 판정하지 않아서다. 훨씬 많으면 그날 쓸 시간표가 없는 것이다.
+- **확인**: 위 "통과 기록 실패"의 `behind`가 0에 가까워진 뒤 아래를 본다. 보통 3% 안팎이 비어 있다. 시발역은 도착 예정 시각이 없어 판정하지 않아서다. 훨씬 많으면 그날 쓸 시간표가 없는 것이다.
   ```
   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "select service_date, count(*) as passages, round(100 * avg(scheduled_at is null), 1) as empty_percent from passage group by service_date order by service_date desc limit 14;"
   ```

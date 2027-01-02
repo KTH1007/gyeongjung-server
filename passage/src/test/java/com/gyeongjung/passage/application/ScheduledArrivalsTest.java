@@ -14,6 +14,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ScheduledArrivalsTest {
 
@@ -71,20 +73,23 @@ class ScheduledArrivalsTest {
     @Test
     void 시간표에_없는_열차는_비워_둔다() {
         // given
-        Passage passage = passage(MONDAY, "7101");
+        Passage passage = passage(MONDAY, "5999");
 
         // when & then
         assertThat(arrivals.fill(List.of(passage))).containsExactly(passage);
     }
 
-    @Test
-    void 임진강_셔틀은_시간표에_있어도_비워_둔다() {
+    @ParameterizedTest
+    @ValueSource(strings = {"2601", "7101"})
+    void 임진강_셔틀과_일산행도_시간표와_맞춘다(String trainNo) {
         // given
-        weekday.put(new TrainStop("2601", GURI), arrivesAt(8, 10));
-        Passage passage = passage(MONDAY, "2601");
+        weekday.put(new TrainStop(trainNo, GURI), arrivesAt(8, 10));
 
-        // when & then
-        assertThat(arrivals.fill(List.of(passage))).containsExactly(passage);
+        // when
+        List<Passage> filled = arrivals.fill(List.of(passage(MONDAY, trainNo)));
+
+        // then
+        assertThat(filled).containsExactly(scheduled(MONDAY, trainNo, "2026-12-28 08:10:00"));
     }
 
     private static ScheduledStop arrivesAt(int hour, int minute) {
