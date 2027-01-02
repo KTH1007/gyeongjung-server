@@ -3,7 +3,9 @@ package com.gyeongjung.passage.infrastructure;
 import com.gyeongjung.collector.PositionLog;
 import com.gyeongjung.ops.OpsNotifier;
 import com.gyeongjung.passage.application.RecordPassagesUseCase;
+import com.gyeongjung.passage.application.ScheduledArrivals;
 import com.gyeongjung.schedule.ServiceCalendar;
+import com.gyeongjung.schedule.Timetable;
 import com.gyeongjung.station.StationLine;
 import java.time.Clock;
 import lombok.RequiredArgsConstructor;
@@ -27,12 +29,16 @@ class PassageConfig {
 
     @Bean
     PassageRecorder passageRecorder(
-            PositionLog positionLog, StationLine line, ServiceCalendar calendar) {
+            PositionLog positionLog,
+            StationLine line,
+            ServiceCalendar calendar,
+            Timetable timetable) {
         RecordPassagesUseCase recordPassages =
                 new RecordPassagesUseCase(
                         positionLog,
                         line,
                         calendar,
+                        new ScheduledArrivals(calendar, timetable),
                         new JdbcPassageStore(jdbc),
                         transactions,
                         clock);

@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.gyeongjung.shared.MySqlContainerSupport;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,10 +37,32 @@ class TimetableIT extends MySqlContainerSupport {
         insert(TimetableKind.HOLIDAY, GURI, "5153", AT_0930, AT_0930);
 
         // when & then
-        assertThat(timetable.find(TimetableKind.WEEKDAY, "5153", GURI))
-                .contains(new ScheduledStop(AT_0810, AT_0811));
-        assertThat(timetable.find(TimetableKind.HOLIDAY, "5153", GURI))
-                .contains(new ScheduledStop(AT_0930, AT_0930));
+        assertThat(timetable.findStops(TimetableKind.WEEKDAY, List.of("5153")))
+                .isEqualTo(
+                        Map.of(new TrainStop("5153", GURI), new ScheduledStop(AT_0810, AT_0811)));
+        assertThat(timetable.findStops(TimetableKind.HOLIDAY, List.of("5153")))
+                .isEqualTo(
+                        Map.of(new TrainStop("5153", GURI), new ScheduledStop(AT_0930, AT_0930)));
+    }
+
+    @Test
+    void 고른_열차들이_서는_역을_모두_준다() {
+        // given
+        insert(TimetableKind.WEEKDAY, GURI, "5153", AT_0810, AT_0811);
+        insert(TimetableKind.WEEKDAY, GONGDEOK, "5153", AT_0930, AT_0930);
+        insert(TimetableKind.WEEKDAY, GURI, "5155", AT_0930, AT_0930);
+        insert(TimetableKind.WEEKDAY, GURI, "5157", AT_0930, AT_0930);
+
+        // when
+        Map<TrainStop, ScheduledStop> stops =
+                timetable.findStops(TimetableKind.WEEKDAY, List.of("5153", "5155"));
+
+        // then
+        assertThat(stops)
+                .containsOnlyKeys(
+                        new TrainStop("5153", GURI),
+                        new TrainStop("5153", GONGDEOK),
+                        new TrainStop("5155", GURI));
     }
 
     @Test
@@ -47,21 +71,24 @@ class TimetableIT extends MySqlContainerSupport {
         insert(TimetableKind.WEEKDAY, GURI, "5153", null, AT_0810);
         insert(TimetableKind.WEEKDAY, GONGDEOK, "5153", AT_0930, null);
 
-        // when & then
-        assertThat(timetable.find(TimetableKind.WEEKDAY, "5153", GURI))
-                .contains(new ScheduledStop(null, AT_0810));
-        assertThat(timetable.find(TimetableKind.WEEKDAY, "5153", GONGDEOK))
-                .contains(new ScheduledStop(AT_0930, null));
+        // when
+        Map<TrainStop, ScheduledStop> stops =
+                timetable.findStops(TimetableKind.WEEKDAY, List.of("5153"));
+
+        // then
+        assertThat(stops)
+                .containsEntry(new TrainStop("5153", GURI), new ScheduledStop(null, AT_0810))
+                .containsEntry(new TrainStop("5153", GONGDEOK), new ScheduledStop(AT_0930, null));
     }
 
     @Test
-    void 시간표에_없는_열차나_역이면_비어_있다() {
+    void 시간표에_없는_열차이거나_열차를_주지_않으면_비어_있다() {
         // given
         insert(TimetableKind.WEEKDAY, GURI, "5153", AT_0810, AT_0811);
 
         // when & then
-        assertThat(timetable.find(TimetableKind.WEEKDAY, "7101", GURI)).isEmpty();
-        assertThat(timetable.find(TimetableKind.WEEKDAY, "5153", GONGDEOK)).isEmpty();
+        assertThat(timetable.findStops(TimetableKind.WEEKDAY, List.of("7101"))).isEmpty();
+        assertThat(timetable.findStops(TimetableKind.WEEKDAY, List.of())).isEmpty();
     }
 
     @Test

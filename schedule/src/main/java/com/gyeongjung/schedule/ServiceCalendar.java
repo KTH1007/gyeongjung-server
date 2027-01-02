@@ -30,6 +30,13 @@ public final class ServiceCalendar {
         return time.toSecondOfDay();
     }
 
+    public static Instant instantOf(LocalDate serviceDate, int secondsOfServiceDay) {
+        return serviceDate
+                .atStartOfDay(AppTimeZone.KST)
+                .plusSeconds(secondsOfServiceDay)
+                .toInstant();
+    }
+
     public TimetableKind kindOf(LocalDate serviceDate) {
         if (isWeekend(serviceDate) || holidays.contains(serviceDate)) {
             return TimetableKind.HOLIDAY;

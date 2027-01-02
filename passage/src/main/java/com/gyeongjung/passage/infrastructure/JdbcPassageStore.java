@@ -18,10 +18,11 @@ class JdbcPassageStore implements PassageStore {
     private static final String MERGE =
             """
             insert into passage (
-                service_date, train_no, station_code, entered_at, arrived_at,
+                service_date, train_no, station_code, scheduled_at, entered_at, arrived_at,
                 created_at, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?) as seen
+            values (?, ?, ?, ?, ?, ?, ?, ?) as seen
             on duplicate key update
+                scheduled_at = coalesce(passage.scheduled_at, seen.scheduled_at),
                 entered_at = least(
                     coalesce(passage.entered_at, seen.entered_at),
                     coalesce(seen.entered_at, passage.entered_at)),
@@ -59,6 +60,7 @@ class JdbcPassageStore implements PassageStore {
                         passage.serviceDate(),
                         passage.trainNo(),
                         passage.stationCode(),
+                        utc(passage.scheduledAt()),
                         utc(passage.enteredAt()),
                         utc(passage.arrivedAt()),
                         utcNow,

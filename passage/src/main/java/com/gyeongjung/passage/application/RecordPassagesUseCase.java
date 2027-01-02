@@ -31,6 +31,7 @@ public class RecordPassagesUseCase {
     private final PositionLog positionLog;
     private final StationLine line;
     private final ServiceCalendar calendar;
+    private final ScheduledArrivals scheduledArrivals;
     private final PassageStore store;
     private final TransactionOperations transactions;
     private final Clock clock;
@@ -59,9 +60,10 @@ public class RecordPassagesUseCase {
                 log.warn("역 표에 없는 역이라 통과로 기록하지 않았다: {}", position.event());
             }
         }
+        List<Passage> scheduled = scheduledArrivals.fill(passages);
         Instant now = clock.instant();
         transactions.executeWithoutResult(status -> {
-            store.merge(passages, now);
+            store.merge(scheduled, now);
             store.advanceTo(page.getLast().id(), now);
         });
         return page.size() == PAGE_SIZE;
@@ -71,8 +73,8 @@ public class RecordPassagesUseCase {
         Instant seenAt = event.receivedAt();
         LocalDate serviceDate = calendar.serviceDate(seenAt);
         if (event.status() == TrainStatus.ENTERING) {
-            return new Passage(serviceDate, event.trainNo(), station.code(), seenAt, null);
+            return new Passage(serviceDate, event.trainNo(), station.code(), null, seenAt, null);
         }
-        return new Passage(serviceDate, event.trainNo(), station.code(), null, seenAt);
+        return new Passage(serviceDate, event.trainNo(), station.code(), null, null, seenAt);
     }
 }

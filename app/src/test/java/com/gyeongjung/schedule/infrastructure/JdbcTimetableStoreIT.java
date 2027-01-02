@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.gyeongjung.schedule.ScheduledStop;
 import com.gyeongjung.schedule.TimetableKind;
+import com.gyeongjung.schedule.TrainStop;
 import com.gyeongjung.schedule.application.TimetableRow;
 import com.gyeongjung.shared.MySqlContainerSupport;
 import java.time.Instant;
@@ -81,11 +82,10 @@ class JdbcTimetableStoreIT extends MySqlContainerSupport {
 
         // then
         JdbcTimetable timetable = new JdbcTimetable(jdbcTemplate);
-        assertThat(timetable.find(TimetableKind.WEEKDAY, "5001", GURI)).contains(FIRST.stop());
-        assertThat(timetable.find(TimetableKind.WEEKDAY, "2201", GURI))
-                .contains(departsOnly.stop());
-        assertThat(timetable.find(TimetableKind.WEEKDAY, "2202", GURI))
-                .contains(arrivesOnly.stop());
+        assertThat(timetable.findStops(TimetableKind.WEEKDAY, List.of("5001", "2201", "2202")))
+                .containsEntry(new TrainStop("5001", GURI), FIRST.stop())
+                .containsEntry(new TrainStop("2201", GURI), departsOnly.stop())
+                .containsEntry(new TrainStop("2202", GURI), arrivesOnly.stop());
     }
 
     @Test

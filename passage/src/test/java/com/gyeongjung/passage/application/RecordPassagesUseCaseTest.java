@@ -7,7 +7,9 @@ import com.gyeongjung.collector.LoggedPosition;
 import com.gyeongjung.collector.PositionEvent;
 import com.gyeongjung.collector.TrainStatus;
 import com.gyeongjung.passage.application.port.out.PassageStore;
+import com.gyeongjung.schedule.ScheduledStop;
 import com.gyeongjung.schedule.ServiceCalendar;
+import com.gyeongjung.schedule.TrainStop;
 import com.gyeongjung.station.Station;
 import com.gyeongjung.station.StationLine;
 import java.time.Clock;
@@ -16,6 +18,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionOperations;
 
@@ -28,19 +31,26 @@ class RecordPassagesUseCaseTest {
     private static final StationLine LINE =
             new StationLine(List.of(new Station("K123", GURI_SEOUL_ID, "구리", 41, null, true)));
 
+    private static final ServiceCalendar CALENDAR = new ServiceCalendar(date -> false);
+    // 구리역 도착 예정 KST 13:10:00
+    private static final Instant SCHEDULED = Instant.parse("2026-12-30T04:10:00Z");
+    private static final Map<TrainStop, ScheduledStop> STOPS =
+            Map.of(new TrainStop("5062", "K123"), new ScheduledStop(47_400, 47_430));
+
     private final List<LoggedPosition> log = new ArrayList<>();
     private final FakePassageStore store = new FakePassageStore();
     private final RecordPassagesUseCase useCase =
             new RecordPassagesUseCase(
                     this::readLog,
                     LINE,
-                    new ServiceCalendar(date -> false),
+                    CALENDAR,
+                    new ScheduledArrivals(CALENDAR, (kind, trainNos) -> STOPS),
                     store,
                     TransactionOperations.withoutTransaction(),
                     Clock.fixed(ENTERED, ZoneOffset.UTC));
 
     @Test
-    void 진입은_진입_시각으로_도착은_도착_시각으로_남긴다() {
+    void 진입과_도착을_예정_시각과_함께_남긴다() {
         // given
         Instant arrived = ENTERED.plusSeconds(55);
         log.add(position(1, "5062", TrainStatus.ENTERING, ENTERED));
@@ -52,8 +62,8 @@ class RecordPassagesUseCaseTest {
         // then
         assertThat(store.merged)
                 .containsExactly(
-                        new Passage(DAY, "5062", "K123", ENTERED, null),
-                        new Passage(DAY, "5062", "K123", null, arrived));
+                        new Passage(DAY, "5062", "K123", SCHEDULED, ENTERED, null),
+                        new Passage(DAY, "5062", "K123", SCHEDULED, null, arrived));
     }
 
     @Test
