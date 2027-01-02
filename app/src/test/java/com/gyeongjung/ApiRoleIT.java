@@ -40,20 +40,19 @@ class ApiRoleIT extends MySqlContainerSupport {
     @Test
     void 수집기에서는_위치를_읽는_빈만_만든다() {
         // when
-        List<String> collectorBeans =
-                Arrays.stream(context.getBeanDefinitionNames())
-                        .filter(name ->
-                                context.getType(name)
-                                        .getName()
-                                        .startsWith("com.gyeongjung.collector"))
-                        // 다른 시험이 쓰는 시험 전용 저장소다. 운영 코드에는 없다.
-                        .filter(name -> !name.endsWith("TestRepository"))
-                        .toList();
+        List<String> collectorBeans = beansOf("collector");
 
         // then
         // 폴링이나 서울 호출이 api에도 생기면 복제본 수만큼 하루 호출 한도를 더 쓴다.
         assertThat(collectorBeans)
                 .containsExactlyInAnyOrder("recentPositionsConfig", "recentPositions");
+    }
+
+    @Test
+    void 통과_기록에서는_지연을_읽는_빈만_만든다() {
+        // 기록이 api에도 생기면 복제본 수만큼 같은 일을 한다.
+        assertThat(beansOf("passage"))
+                .containsExactlyInAnyOrder("trainDelaysConfig", "trainDelays");
     }
 
     // 스모크의 주소가 틀리면 멀쩡한 배포도 되돌아간다.
@@ -79,6 +78,15 @@ class ApiRoleIT extends MySqlContainerSupport {
     void 상태_확인은_관리_포트에만_있다() throws Exception {
         assertThat(statusOf(managementPort, "/actuator/health")).isEqualTo(200);
         assertThat(statusOf(port, "/actuator/health")).isEqualTo(404);
+    }
+
+    private List<String> beansOf(String module) {
+        return Arrays.stream(context.getBeanDefinitionNames())
+                .filter(name ->
+                        context.getType(name).getName().startsWith("com.gyeongjung." + module))
+                // 다른 시험이 쓰는 시험 전용 저장소다. 운영 코드에는 없다.
+                .filter(name -> !name.endsWith("TestRepository"))
+                .toList();
     }
 
     private static int statusOf(int port, String path) throws IOException, InterruptedException {

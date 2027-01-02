@@ -185,7 +185,7 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "select (select max(id) from raw_position_event) - last_event_id as behind, updated_at from passage_progress;"
   ```
 - **조치**: DB 연결 문제면 위 "MySQL 멈춤"을 따른다. 같은 SQL 오류가 이어지면 다시 해도 실패하므로 원인을 고쳐 배포한다. 밀린 것은 고친 뒤 저절로 채워진다.
-- **로그에 `역 표에 없는 역이라 통과로 기록하지 않았다`가 있으면**: `station` 표에 그 역을 넣어 배포한 뒤, worker를 멈추고 진행 번호를 지우고 다시 켠다. 켜지면서 처음부터 다시 기록하고, 이미 있는 통과는 바뀌지 않는다. 켠 채로 지우면 기록 중이던 것이 번호를 되살릴 수 있다. 멈춘 동안은 수집도 멈추므로 이어서 실행한다.
+- **로그에 `역 표에 없는 역이라 통과로 기록하지 않았다`가 있으면**: `station` 표에 그 역을 넣어 배포한 뒤, worker를 멈추고 진행 번호를 지우고 다시 켠다. 켜지면서 처음부터 다시 기록한다. 이미 있는 시각은 바뀌지 않고, 비어 있던 예정 시각만 지금 시간표로 채워진다. 켠 채로 지우면 기록 중이던 것이 번호를 되살릴 수 있다. 멈춘 동안은 수집도 멈추므로 이어서 실행한다.
   ```
   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung stop worker
   sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "delete from passage_progress;"
@@ -193,7 +193,7 @@ LEFT JOIN collection_gap g ON g.ended_at > p.since OR g.ended_at IS NULL;
   ```
 
 ### 임시공휴일을 손으로 넣는다 (#129)
-특일 API에 늦게 올라온 임시공휴일은 빠질 수 있고, 그러면 그날 열차를 평일 시간표와 비교한다. 날짜와 이름을 바꿔 서버에서 실행한다. 재시작 없이 반영된다.
+특일 API에 늦게 올라온 임시공휴일은 빠질 수 있고, 그러면 그날 열차를 평일 시간표와 비교한다. 날짜와 이름을 바꿔 서버에서 실행한다. 재시작 없이 반영된다. 그날 이미 지나간 열차는 평일 시간표로 기록돼 있으므로, 넣은 뒤에 아래 "지난 날의 예정 시각을 다시 채운다"도 한다.
 ```
 DAY=2027-05-06; NAME=임시공휴일
 sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -u"$MYSQL_USER" gyeongjung' <<SQL
@@ -205,6 +205,29 @@ SQL
 ```
 - `manual`이 `1`인 줄이 나오면 들어간 것이다. 배치는 이 행을 고치거나 지우지 않는다.
 - 취소된 공휴일은 배치가 지우지 않는다. `delete from holiday where holiday_date = '날짜'`로 지운다. 특일 API가 그 날짜를 계속 주면 다음 갱신(최대 7일 뒤)에 다시 들어오므로, 그 뒤에 한 번 더 확인한다.
+
+### 지난 날의 예정 시각을 다시 채운다 (#133)
+통과 기록의 예정 시각(`passage.scheduled_at`)은 처음 기록한 값을 지킨다. 그래서 시간표를 잘못 고른 날은 공휴일이나 시간표를 고쳐도 지연이 틀린 채로 남는다. 공휴일을 늦게 넣었거나 그날 쓸 시간표를 받지 못했을 때, 먼저 그것을 고친 뒤 날짜를 바꿔 서버에서 실행한다.
+```
+DAY=2027-05-06
+sudo -H -u gyeongjung-deploy docker compose -p gyeongjung stop worker
+sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<SQL
+start transaction;
+update passage set scheduled_at = null where service_date = '$DAY';
+update passage_progress
+set last_event_id = (
+    select min(id) - 1 from raw_position_event where received_at >= '$DAY' - interval 5 hour);
+commit;
+SQL
+sudo -H -u gyeongjung-deploy docker compose -p gyeongjung start worker
+```
+- 운행일은 KST 04:00에 시작한다. DB는 UTC라서 전날 19:00, 곧 그날 0시에서 5시간을 뺀 때부터 다시 기록한다.
+- 그날과 그 뒤를 다시 기록한다. 그 뒤 날짜는 비어 있던 예정 시각만 지금 시간표로 채워지고, 진입과 도착 시각은 어느 날도 바뀌지 않는다.
+- worker를 멈춘 동안은 수집도 멈추므로 이어서 실행한다. 켠 채로 하면 기록 중이던 것이 번호를 되살릴 수 있다.
+- **확인**: 위 "통과 기록 실패"의 `behind`가 0에 가까워진 뒤 아래를 본다. 보통 5% 안팎이 비어 있다. 일산행(71xx), 임진강 셔틀(26xx), 시발역은 판정하지 않아서다. 훨씬 많으면 그날 쓸 시간표가 없는 것이다.
+  ```
+  sudo -H -u gyeongjung-deploy docker compose -p gyeongjung exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u"$MYSQL_USER" gyeongjung' <<< "select service_date, count(*) as passages, round(100 * avg(scheduled_at is null), 1) as empty_percent from passage group by service_date order by service_date desc limit 14;"
+  ```
 
 ### UptimeRobot 메일 `경중 수집 지연` Down (#69)
 - **의미**: 서버 밖에서 5분마다 공개 주소의 열차 조회를 불러 본 결과, 응답에 `"status":"DELAYED"`가 있다(운행 시간에 마지막 수집 후 5분 넘게 지남). 디스코드와 상관없이 메일로 온다.

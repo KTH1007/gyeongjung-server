@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.gyeongjung.collector.PositionLog;
 import com.gyeongjung.passage.application.RecordPassagesUseCase;
+import com.gyeongjung.passage.application.ScheduledArrivals;
 import com.gyeongjung.passage.application.port.out.PassageStore;
 import com.gyeongjung.schedule.ServiceCalendar;
+import com.gyeongjung.schedule.Timetable;
 import com.gyeongjung.shared.MySqlContainerSupport;
 import com.gyeongjung.station.StationLine;
 import java.time.Clock;
@@ -43,6 +45,7 @@ class RecordPassagesIT extends MySqlContainerSupport {
     @Autowired PositionLog positionLog;
     @Autowired StationLine line;
     @Autowired ServiceCalendar calendar;
+    @Autowired Timetable timetable;
 
     private JdbcPassageStore store;
 
@@ -54,6 +57,7 @@ class RecordPassagesIT extends MySqlContainerSupport {
     @AfterEach
     void clean() {
         jdbcTemplate.update("delete from raw_position_event");
+        jdbcTemplate.update("delete from timetable");
         jdbcTemplate.update("delete from passage");
         jdbcTemplate.update("delete from passage_progress");
     }
@@ -142,6 +146,38 @@ class RecordPassagesIT extends MySqlContainerSupport {
         assertThat(store.lastEventId()).isEqualTo(lastSavedId());
     }
 
+    @Test
+    void 시간표가_바뀐_뒤_처음부터_다시_기록해도_처음_예정_시각이_남는다() {
+        // given
+        // KST 13:10:00
+        int scheduled = 47_400;
+        insertTimetable("5062", scheduled);
+        save("5062", ENTERING, ENTERED);
+        useCase(store).recordNew();
+        jdbcTemplate.update("update timetable set arrival_seconds = ?", scheduled + 600);
+        jdbcTemplate.update("delete from passage_progress");
+
+        // when
+        useCase(store).recordNew();
+
+        // then
+        assertThat(
+                        jdbcTemplate.queryForObject(
+                                "select scheduled_at from passage", LocalDateTime.class))
+                .isEqualTo(LocalDateTime.of(2026, 12, 30, 4, 10));
+    }
+
+    private void insertTimetable(String trainNo, int arrivalSeconds) {
+        jdbcTemplate.update(
+                """
+                insert into timetable (
+                    kind, station_code, train_no, arrival_seconds, created_at, updated_at)
+                values ('WEEKDAY', 'K123', ?, ?, utc_timestamp(3), utc_timestamp(3))
+                """,
+                trainNo,
+                arrivalSeconds);
+    }
+
     private Void recordTogether(CyclicBarrier start) throws Exception {
         start.await();
         useCase(store).recordNew();
@@ -150,7 +186,13 @@ class RecordPassagesIT extends MySqlContainerSupport {
 
     private RecordPassagesUseCase useCase(PassageStore target) {
         return new RecordPassagesUseCase(
-                positionLog, line, calendar, target, transactions, Clock.systemUTC());
+                positionLog,
+                line,
+                calendar,
+                new ScheduledArrivals(calendar, timetable),
+                target,
+                transactions,
+                Clock.systemUTC());
     }
 
     private void save(String trainNo, int status, Instant receivedAt) {

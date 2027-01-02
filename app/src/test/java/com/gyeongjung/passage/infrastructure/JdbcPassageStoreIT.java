@@ -94,10 +94,36 @@ class JdbcPassageStoreIT extends MySqlContainerSupport {
     }
 
     @Test
+    void 예정_시각은_처음_기록한_것을_남긴다() {
+        // given
+        Instant scheduled = ENTERED.minusSeconds(20);
+        store.merge(List.of(enteredWhenScheduledAt(scheduled)), NOW);
+
+        // when
+        store.merge(List.of(enteredWhenScheduledAt(scheduled.plusSeconds(600))), NOW);
+        store.merge(List.of(enteredWhenScheduledAt(null)), NOW);
+
+        // then
+        assertThat(saved()).containsExactly(enteredWhenScheduledAt(scheduled));
+    }
+
+    @Test
+    void 예정_시각_없이_기록한_통과는_나중에_채운다() {
+        // given
+        store.merge(List.of(enteredWhenScheduledAt(null)), NOW);
+
+        // when
+        store.merge(List.of(enteredWhenScheduledAt(ENTERED)), NOW);
+
+        // then
+        assertThat(saved()).containsExactly(enteredWhenScheduledAt(ENTERED));
+    }
+
+    @Test
     void 운행일이나_열차나_역이_다르면_따로_남긴다() {
         // given
         Passage base = entered(ENTERED);
-        Passage nextDay = new Passage(DAY.plusDays(1), "5062", GURI, ENTERED, null);
+        Passage nextDay = new Passage(DAY.plusDays(1), "5062", GURI, null, ENTERED, null);
         Passage otherTrain = passage("5064", GURI, ENTERED, null);
         Passage otherStation = passage("5062", "K124", ENTERED, null);
 
@@ -174,6 +200,10 @@ class JdbcPassageStoreIT extends MySqlContainerSupport {
         return null;
     }
 
+    private static Passage enteredWhenScheduledAt(Instant scheduledAt) {
+        return new Passage(DAY, "5062", GURI, scheduledAt, ENTERED, null);
+    }
+
     private static Passage entered(Instant at) {
         return passage("5062", GURI, at, null);
     }
@@ -184,7 +214,7 @@ class JdbcPassageStoreIT extends MySqlContainerSupport {
 
     private static Passage passage(
             String trainNo, String stationCode, Instant enteredAt, Instant arrivedAt) {
-        return new Passage(DAY, trainNo, stationCode, enteredAt, arrivedAt);
+        return new Passage(DAY, trainNo, stationCode, null, enteredAt, arrivedAt);
     }
 
     private List<Passage> saved() {
@@ -195,6 +225,7 @@ class JdbcPassageStoreIT extends MySqlContainerSupport {
                                 row.getObject("service_date", LocalDate.class),
                                 row.getString("train_no"),
                                 row.getString("station_code"),
+                                instant(row.getObject("scheduled_at", LocalDateTime.class)),
                                 instant(row.getObject("entered_at", LocalDateTime.class)),
                                 instant(row.getObject("arrived_at", LocalDateTime.class))));
     }

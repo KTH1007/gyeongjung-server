@@ -58,6 +58,19 @@ class ServiceCalendarTest {
     }
 
     @Test
+    void 운행일의_초를_실제_시각으로_바꾼다() {
+        // given
+        int at0810 = ServiceCalendar.secondsOfServiceDay(LocalTime.of(8, 10));
+        int at0017 = ServiceCalendar.secondsOfServiceDay(LocalTime.of(0, 17));
+
+        // when & then
+        assertThat(ServiceCalendar.instantOf(SUNDAY, at0810))
+                .isEqualTo(AppTimeZone.parseKst("2026-12-27 08:10:00"));
+        assertThat(ServiceCalendar.instantOf(SUNDAY, at0017))
+                .isEqualTo(AppTimeZone.parseKst("2026-12-28 00:17:00"));
+    }
+
+    @Test
     void 평일은_평일표를_쓴다() {
         assertThat(calendar.kindOf(MONDAY)).isEqualTo(TimetableKind.WEEKDAY);
     }
