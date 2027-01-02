@@ -14,7 +14,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 
-// 통과마다 시간표의 도착 예정 시각을 채운다. 비교할 수 없는 통과는 비워 둔다.
+// 통과를 기록할 때 채워 둔다. 읽을 때 시간표와 맞추면 시간표가 바뀐 뒤 지난 날의 판정도 바뀐다.
 @RequiredArgsConstructor
 public class ScheduledArrivals {
 

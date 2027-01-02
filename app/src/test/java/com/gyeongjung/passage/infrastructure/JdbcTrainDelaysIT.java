@@ -68,6 +68,20 @@ class JdbcTrainDelaysIT extends MySqlContainerSupport {
     }
 
     @Test
+    void 앞_역의_도착이_다음_역의_진입보다_늦게_보여도_다음_역의_지연을_준다() {
+        // given
+        Instant entered = at(300);
+        save(new Passage(DAY, "5153", GURI, AT_1310, null, entered.plusSeconds(1)));
+        save(new Passage(DAY, "5153", DONONG, at(120), entered, null));
+
+        // when
+        Map<String, Delay> delays = delaysAt(AT_1310.plusSeconds(600), "5153");
+
+        // then
+        assertThat(delays).isEqualTo(Map.of("5153", new Delay(DelayStatus.DELAYED, 3)));
+    }
+
+    @Test
     void 예정_시각이_없는_역은_건너뛰고_그_앞_역의_지연을_준다() {
         // given
         save(passed(DAY, "5153", GURI, AT_1310, 180));

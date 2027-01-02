@@ -127,8 +127,11 @@ class RecordPassagesIT extends MySqlContainerSupport {
         for (int trainNo = 1000; trainNo < 2500; trainNo++) {
             save(String.valueOf(trainNo), ENTERING, ENTERED);
         }
+        insertTimetable("1500", 47_400);
+        insertTimetable("2400", 47_400);
         useCase(store).recordNew();
         List<String> expected = passages();
+        List<String> scheduled = scheduledTrains();
         jdbcTemplate.update("delete from passage");
         jdbcTemplate.update("delete from passage_progress");
 
@@ -143,6 +146,7 @@ class RecordPassagesIT extends MySqlContainerSupport {
 
         // then
         assertThat(passages()).hasSize(1_500).isEqualTo(expected);
+        assertThat(scheduledTrains()).hasSize(2).isEqualTo(scheduled);
         assertThat(store.lastEventId()).isEqualTo(lastSavedId());
     }
 
@@ -212,6 +216,15 @@ class RecordPassagesIT extends MySqlContainerSupport {
 
     private long lastSavedId() {
         return jdbcTemplate.queryForObject("select max(id) from raw_position_event", Long.class);
+    }
+
+    private List<String> scheduledTrains() {
+        return jdbcTemplate.queryForList(
+                """
+                select concat_ws(' ', train_no, scheduled_at)
+                from passage where scheduled_at is not null order by train_no
+                """,
+                String.class);
     }
 
     private List<String> passages() {

@@ -20,13 +20,14 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 @RequiredArgsConstructor
 class JdbcTrainDelays implements TrainDelays {
 
+    // 본 시각으로 고르면 앞 역의 도착이 다음 역의 진입보다 1초 늦게 올 때 앞 역이 마지막 역이 된다.
     private static final String LATEST =
             """
             select train_no, scheduled_at, entered_at, arrived_at
             from (
                 select p.*, row_number() over (
                     partition by train_no
-                    order by coalesce(entered_at, arrived_at) desc, scheduled_at desc) as recency
+                    order by scheduled_at desc) as recency
                 from passage p
                 where service_date = :serviceDate
                     and train_no in (:trainNos)
