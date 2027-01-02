@@ -23,16 +23,25 @@ import tools.jackson.databind.json.JsonMapper;
 @Slf4j
 class KricTimetableClient implements TimetableSource {
 
-    // 경의중앙선(K4, 코레일 KR) 시간표만 받으므로 노선을 고정한다.
     private static final String PATH =
             "/openapi/trainUseInfo/subwayTimetable"
-                    + "?serviceKey={key}&format=json&railOprIsttCd=KR&lnCd=K4"
+                    + "?serviceKey={key}&format=json&railOprIsttCd=KR&lnCd={line}"
                     + "&stinCd={station}&dayCd={day}";
     private static final String OK = "00";
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HHmmss");
 
+    private static final String GYEONGUI_JUNGANG = "K4";
+    private static final String SEOHAE = "WS";
+
+    // 일산행은 경의중앙선 선로를 같이 쓰는 서해선 열차라, 서는 네 역은 서해선 시간표도 받아야 한다.
+    private static final Map<String, String> SEOHAE_STATIONS =
+            Map.of("K323", "S10", "K324", "S09", "K325", "S08", "K326", "S07");
+
     // 시간표의 K5143은 실시간 위치의 5143과 같은 열차다.
     private static final String TRAIN_NO_PREFIX = "K";
+
+    // 임진강 셔틀(26)과 일산행(71)은 KRIC이 홀수와 짝수를 실시간 위치와 반대로 쓴다.
+    private static final Set<String> SWAPPED_SERIES = Set.of("26", "71");
 
     private final RestClient restClient;
     private final String key;
@@ -50,9 +59,19 @@ class KricTimetableClient implements TimetableSource {
         this.key = properties.key();
     }
 
+    // 저장할 때 역의 시간표를 통째로 바꾸므로, 한 노선이라도 받지 못하면 예외로 끝나야 한다.
     @Override
     public List<TimetableRow> fetch(TimetableKind kind, String stationCode) {
-        JsonNode response = parse(request(kind, stationCode));
+        List<TimetableRow> rows = new ArrayList<>(fetchLine(kind, GYEONGUI_JUNGANG, stationCode));
+        String seohaeStation = SEOHAE_STATIONS.get(stationCode);
+        if (seohaeStation != null) {
+            rows.addAll(fetchLine(kind, SEOHAE, seohaeStation));
+        }
+        return rows;
+    }
+
+    private List<TimetableRow> fetchLine(TimetableKind kind, String line, String stationCode) {
+        JsonNode response = parse(request(kind, line, stationCode));
         String code = response.path("header").path("resultCode").asString("");
         if (!OK.equals(code)) {
             throw new IllegalStateException("KRIC 시간표 오류: 역 " + stationCode + ", 결과 코드 " + code);
@@ -83,10 +102,10 @@ class KricTimetableClient implements TimetableSource {
         return new ArrayList<>(rows.values());
     }
 
-    private byte[] request(TimetableKind kind, String stationCode) {
+    private byte[] request(TimetableKind kind, String line, String stationCode) {
         return restClient
                 .get()
-                .uri(PATH, key, stationCode, dayCode(kind))
+                .uri(PATH, key, line, stationCode, dayCode(kind))
                 .retrieve()
                 .body(byte[].class);
     }
@@ -115,7 +134,16 @@ class KricTimetableClient implements TimetableSource {
             throw new IllegalStateException("KRIC 열차번호 형식이 다르다: " + trainNo);
         }
         ScheduledStop stop = new ScheduledStop(seconds(item, "arvTm"), seconds(item, "dptTm"));
-        return new TimetableRow(trainNo.substring(TRAIN_NO_PREFIX.length()), stop);
+        return new TimetableRow(realtimeNo(trainNo.substring(TRAIN_NO_PREFIX.length())), stop);
+    }
+
+    private static String realtimeNo(String trainNo) {
+        if (!SWAPPED_SERIES.contains(trainNo.substring(0, 2))) {
+            return trainNo;
+        }
+        int number = Integer.parseInt(trainNo);
+        boolean odd = number % 2 == 1;
+        return String.valueOf(odd ? number + 1 : number - 1);
     }
 
     private static Integer seconds(JsonNode item, String field) {
